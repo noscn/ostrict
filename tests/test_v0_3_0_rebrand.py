@@ -33,7 +33,7 @@ def test_config_env_var_priority_and_fallback(tmp_path, monkeypatch):
     views.mkdir()
     shutil.copy(FIXTURES / "ecommerce.yaml", views / "ecommerce.yaml")
     cfg = tmp_path / "ostrict.yml"
-    cfg.write_text("views: ./views\nconnector:\n  type: duckdb\n")
+    cfg.write_text("views: ./views\nconnector:\n  type: duckdb\n", encoding="utf-8")
     from ostrict.mcp_server.server import _State
 
     monkeypatch.setenv("OSTRICT_CONFIG", str(cfg))

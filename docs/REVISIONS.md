@@ -307,3 +307,24 @@ column types shaped these fixes:
     much — on another machine. `UIState` and the sidebar summaries moved
     to `ui/state.py`, so the server and the exporter share one resolution
     + fingerprint cache.
+
+# Unreleased — correctness fixes from end-to-end probing
+
+34. **A grained upper bound no longer prunes away its own last period.**
+    `order_date__month <= '2026-03-01'` keeps every day of March, but the
+    partition window stopped at `2026-03-01`, silently dropping the rest of the
+    month. `<` and `<=` now widen by the grain length, as `=` and `between`
+    already did.
+35. **All file I/O is UTF-8.** Specs, configs, seeds and the studio page were
+    read with the platform default, so `ostrict ui` crashed on Windows and any
+    non-ASCII comment failed there. CI now runs on Windows too.
+36. **One lint-config reader.** `LintConfig.from_mapping` serves the CLI, the
+    studio and the MCP server, so a `lint:` block lints the same way in CI and
+    at runtime (the server used to ignore `security_deny`). Unknown keys are now
+    refused instead of silently ignored.
+37. **`get_dimension_values` search is a literal substring match.** It used
+    `LIKE` and turned `_` into a space, so `web_shop` never matched itself; it
+    now uses the dialect's substring-position function, with no wildcards.
+38. **`Values:` ends at a sentence-ending period**, so values may contain dots
+    (`Values: v1.2, v2.0.`); `to_native_yaml` refuses only values that would not
+    round-trip.

@@ -14,7 +14,7 @@ __all__ = ["load_view", "load_views", "parse_ddl_view", "parse_yaml_view"]
 
 def load_view(path: str | Path) -> SemanticView:
     p = Path(path)
-    text = p.read_text()
+    text = p.read_text(encoding="utf-8")
     if p.suffix.lower() == ".sql":
         return parse_ddl_view(text, origin=p.name)
     if p.suffix.lower() in (".yml", ".yaml"):

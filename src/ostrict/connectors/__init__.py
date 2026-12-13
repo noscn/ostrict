@@ -15,7 +15,7 @@ def from_config(cfg: dict, base_dir: str | Path = ".") -> WarehouseConnector:
         from .duckdb import DuckDBConnector
 
         seed = cfg.get("seed")
-        seed_sql = (Path(base_dir) / seed).read_text() if seed else None
+        seed_sql = (Path(base_dir) / seed).read_text(encoding="utf-8") if seed else None
         return DuckDBConnector(database=cfg.get("database", ":memory:"), seed_sql=seed_sql)
     if kind == "bigquery":
         from .bigquery import BigQueryConnector

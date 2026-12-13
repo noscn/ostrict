@@ -70,7 +70,7 @@ class _State:
             or os.environ.get("STRICT_SEMANTIC_CONFIG")  # pre-rename name, still honored
             or "ostrict.yml"
         ).resolve()
-        cfg = yaml.safe_load(path.read_text()) or {}
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         self.base = path.parent
         self.views_path = self.base / cfg.get("views", "views")
         self.connector = from_config(cfg.get("connector") or {"type": "duckdb"}, self.base)
@@ -80,12 +80,8 @@ class _State:
             max_limit=int(limits.get("max_limit", 10000)),
             allow_full_scan=bool(limits.get("allow_full_scan", False)),
         )
-        lint_cfg = cfg.get("lint") or {}
-        self.lint_config = LintConfig(
-            security_allowlist=tuple(lint_cfg.get("security_allowlist") or ()),
-            no_pk_tables=tuple(lint_cfg.get("no_pk_tables") or ()),
-            no_primary_date_tables=tuple(lint_cfg.get("no_primary_date_tables") or ()),
-        )
+        # same reader as `ostrict lint --config`, so CI and the server never disagree
+        self.lint_config = LintConfig.from_mapping(cfg.get("lint"))
         self._views_cache: dict[str, SemanticView] | None = None
         self._views_key: tuple | None = None
 
