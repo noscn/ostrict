@@ -67,7 +67,7 @@ def read_dbt(
 
 def _from_project(root: Path) -> tuple[list[dict], str]:
     proj_file = root / "dbt_project.yml"
-    proj = (yaml.safe_load(proj_file.read_text()) or {}) if proj_file.is_file() else {}
+    proj = (yaml.safe_load(proj_file.read_text(encoding="utf-8")) or {}) if proj_file.is_file() else {}
     project = str(proj.get("name") or root.name)
     model_dirs = [root / d for d in (proj.get("model-paths") or ["models"])]
 
@@ -76,7 +76,7 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
         if not d.is_dir():
             continue
         for doc_path in sorted([*d.rglob("*.yml"), *d.rglob("*.yaml")]):
-            doc = yaml.safe_load(doc_path.read_text()) or {}
+            doc = yaml.safe_load(doc_path.read_text(encoding="utf-8")) or {}
             for m in doc.get("models") or []:
                 meta = _blank(str(m["name"]), str(m.get("description") or ""))
                 meta["tags"] = list((m.get("config") or {}).get("tags") or m.get("tags") or [])
@@ -111,7 +111,7 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
         sql = next((f for d in model_dirs if d.is_dir() for f in sorted(d.rglob(f"{name}.sql"))), None)
         if sql is None:
             continue
-        text = sql.read_text()
+        text = sql.read_text(encoding="utf-8")
         schema = (m.group(1) if (m := _SCHEMA.search(text)) else None)
         alias = (m.group(1) if (m := _ALIAS.search(text)) else None)
         part = _PARTITION.search(text)
@@ -125,7 +125,7 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
 
 def _from_manifest(path: Path) -> tuple[list[dict], str]:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
         raise CompilerError(ERR_PARSE, f"{path.name}: invalid manifest JSON: {e}") from None
     project = str((data.get("metadata") or {}).get("project_name") or path.stem)
@@ -186,7 +186,7 @@ def _apply_catalog(metas: list[dict], path: Path, *, explicit: bool) -> list[str
             raise CompilerError(ERR_PARSE, f"{path}: --catalog file not found")
         return []
     try:
-        nodes = (json.loads(path.read_text()) or {}).get("nodes") or {}
+        nodes = (json.loads(path.read_text(encoding="utf-8")) or {}).get("nodes") or {}
     except json.JSONDecodeError as e:
         raise CompilerError(ERR_PARSE, f"{path.name}: invalid catalog JSON: {e}") from None
     by_model: dict[str, dict[str, str]] = {}

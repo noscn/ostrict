@@ -126,7 +126,7 @@ def test_http_endpoints_and_hot_reload(tmp_path):
     views = tmp_path / "views"
     views.mkdir()
     shutil.copy(FIXTURES / "ecommerce.yaml", views / "ecommerce.yaml")
-    (views / "broken.yaml").write_text(BROKEN)
+    (views / "broken.yaml").write_text(BROKEN, encoding="utf-8")
     client = TestClient(create_app(views))
 
     page = client.get("/")
@@ -145,10 +145,10 @@ def test_http_endpoints_and_hot_reload(tmp_path):
     assert "ostrict-mcp" in snips["claude_code"] and "mcpServers" in snips["claude_desktop"]
 
     stamp1 = client.get("/api/state").json()["stamp"]
-    text = (views / "ecommerce.yaml").read_text().replace(
+    text = (views / "ecommerce.yaml").read_text(encoding="utf-8").replace(
         "Retail e-commerce sales and inventory", "Edited retail sales and inventory"
     )
-    (views / "ecommerce.yaml").write_text(text)
+    (views / "ecommerce.yaml").write_text(text, encoding="utf-8")
     assert client.get("/api/views/ecommerce").json()["comment"].startswith("Edited retail")
     assert client.get("/api/state").json()["stamp"] != stamp1
 
@@ -158,7 +158,7 @@ def test_app_accepts_config_file_and_single_file(tmp_path):
     views.mkdir()
     shutil.copy(FIXTURES / "ecommerce.yaml", views / "ecommerce.yaml")
     cfg = tmp_path / "ostrict.yml"
-    cfg.write_text("views: ./v\nconnector:\n  type: duckdb\nlint:\n  security_allowlist: []\n")
+    cfg.write_text("views: ./v\nconnector:\n  type: duckdb\nlint:\n  security_allowlist: []\n", encoding="utf-8")
     via_config = TestClient(create_app(cfg)).get("/api/views").json()
     assert [v["name"] for v in via_config["views"]] == ["ecommerce"]
     snips = TestClient(create_app(cfg)).get("/api/mcp-snippets").json()
@@ -186,12 +186,12 @@ def test_ui_export_writes_standalone_snapshot(tmp_path, monkeypatch):
     views = tmp_path / "views"
     views.mkdir()
     shutil.copy(FIXTURES / "ecommerce.yaml", views / "ecommerce.yaml")
-    (views / "broken.yaml").write_text("tables: [")  # a parse error joins the broken list
+    (views / "broken.yaml").write_text("tables: [", encoding="utf-8")  # a parse error joins the broken list
     out = tmp_path / "snap.html"
     monkeypatch.setitem(sys.modules, "fastapi", None)  # export must work without the [ui] extras
     assert cli_main(["ui", str(views), "--export", str(out)]) == 0
 
-    page = out.read_text()
+    page = out.read_text(encoding="utf-8")
     island = page.split('<script id="bootdata" type="application/json">', 1)[1].split("</script>", 1)[0]
     assert island != "null"  # the placeholder was replaced…
     data = json.loads(island)  # …with JSON that survives the <-escaping round trip

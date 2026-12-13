@@ -41,7 +41,7 @@ def create_app(path: str | Path | None = None, lint_config: LintConfig | None = 
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
-        return _STATIC.read_text()
+        return _STATIC.read_text(encoding="utf-8")
 
     @app.get("/api/state")
     def api_state() -> dict:

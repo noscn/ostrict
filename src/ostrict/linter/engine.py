@@ -6,7 +6,7 @@ for CI mode (``ostrict lint``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 from ..compiler.resolver import build_graph
 from ..models.ast import SemanticView
@@ -36,6 +36,22 @@ class LintConfig:
     max_case_conditions: int = 2  # SV-R5.1
     max_repeated_predicates: int = 5  # SV-R5.2
     max_comment_length: int = 400  # SV-R8.4
+
+    @classmethod
+    def from_mapping(cls, cfg: dict | None) -> LintConfig:
+        """Build from the ``lint:`` block of an ostrict.yml. The one reader shared by the
+        CLI, the studio and the MCP server, so CI and runtime always lint the same way."""
+        cfg = cfg or {}
+        unknown = sorted(set(cfg) - {f.name for f in fields(cls)})
+        if unknown:
+            raise ValueError(f"unknown lint setting(s): {', '.join(unknown)}")
+        kwargs: dict = {}
+        for f in fields(cls):
+            value = cfg.get(f.name)
+            if value is None or (f.type.startswith("tuple") and not value):
+                continue  # absent or empty: keep the default (an empty deny-list never disables it)
+            kwargs[f.name] = tuple(value) if f.type.startswith("tuple") else int(value)
+        return cls(**kwargs)
 
 
 @dataclass

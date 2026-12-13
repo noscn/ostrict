@@ -407,11 +407,15 @@ def build_dimension_values_query(
         conditions.append(_condition(ftree, flt))
     conditions += _expand_table_filters(view, graph, home, tables, [])
     if search:
-        needle = search.lower().replace("%", "").replace("_", " ")
+        # literal, case-insensitive substring match: no LIKE, so '%' and '_' in the search
+        # text are plain characters on every dialect (BigQuery LIKE has no ESCAPE clause)
         conditions.append(
-            exp.Like(
-                this=exp.Lower(this=exp.Cast(this=tree.copy(), to=exp.DataType.build("text"))),
-                expression=exp.convert(f"%{needle}%"),
+            exp.GT(
+                this=exp.StrPosition(
+                    this=exp.Lower(this=exp.Cast(this=tree.copy(), to=exp.DataType.build("text"))),
+                    substr=exp.convert(search.lower()),
+                ),
+                expression=exp.Literal.number(0),
             )
         )
 

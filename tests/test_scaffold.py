@@ -20,7 +20,7 @@ EXAMPLES = Path(__file__).parent.parent / "examples"
 
 
 def _duckdb():
-    cfg = yaml.safe_load((EXAMPLES / "config.duckdb.yml").read_text())
+    cfg = yaml.safe_load((EXAMPLES / "config.duckdb.yml").read_text(encoding="utf-8"))
     return from_config(cfg["connector"], EXAMPLES)
 
 

@@ -44,7 +44,14 @@ _PARTITION = re.compile(
 )
 _GRAINS = re.compile(r"Grains:\s*([a-z, ]+?)\s*\.")
 _TYPE = re.compile(r"Type:\s*(date|timestamp)\s*\.")
-_VALUES = re.compile(r"Values:\s*([^.]+?)\s*\.")
+# the list ends at a sentence-ending period (followed by whitespace or the end of the
+# comment), so values may contain dots themselves: 'Values: v1.2, v2.0.'
+_VALUES = re.compile(r"Values:\s*(.+?)\s*\.(?=\s|$)", re.S)
+
+
+def values_directive_safe(value: str) -> bool:
+    """Whether a value survives a round trip through a 'Values:' directive."""
+    return bool(value) and value == value.strip() and "," not in value and not re.search(r"\.(\s|$)", value)
 
 
 def _fail(origin: str, where: str, msg: str) -> CompilerError:

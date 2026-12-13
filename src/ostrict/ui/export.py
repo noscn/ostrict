@@ -40,7 +40,7 @@ def export_studio_html(path: str | Path | None = None, lint_config: LintConfig |
     # where < is the same character — so no spec comment can smuggle a
     # `</script>` or `<!--` that would break out of the island.
     blob = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
-    page = _STATIC.read_text()
+    page = _STATIC.read_text(encoding="utf-8")
     if page.count(_ISLAND) != 1:
         raise RuntimeError("studio page is missing its bootdata island — broken install?")
     return page.replace(_ISLAND, _ISLAND.replace("null", blob, 1), 1)

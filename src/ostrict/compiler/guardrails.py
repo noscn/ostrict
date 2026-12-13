@@ -91,7 +91,9 @@ def _bounds_from(filters: list[tuple[Dimension, str | None, Filter]], dimension:
             if op == "=":
                 uppers.append(_shift(str(v), slack))
         elif op in ("<", "<=") and _parse_iso(v):
-            uppers.append(str(v))
+            # a grained bound covers the whole period: trunc(d, month) <= '2026-03-01'
+            # keeps every day of March, so the pruning window widens like '=' does
+            uppers.append(_shift(str(v), slack))
         elif op == "in" and isinstance(v, (list, tuple)) and v and all(_parse_iso(x) for x in v):
             if len({_parse_iso(x).tzinfo is not None for x in v}) > 1:
                 raise CompilerError(

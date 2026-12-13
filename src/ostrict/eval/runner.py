@@ -83,11 +83,11 @@ def _rowset(rows: list[dict]) -> list[str]:
 
 def run_eval(cases_path: str | Path, seed: str | None = None) -> EvalReport:
     path = Path(cases_path)
-    spec = yaml.safe_load(path.read_text())
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
     base = path.parent
     view = load_view(base / spec["view"])
     seed_path = Path(seed) if seed else (base / spec["seed"] if spec.get("seed") else None)
-    connector = DuckDBConnector(seed_sql=seed_path.read_text() if seed_path else None)
+    connector = DuckDBConnector(seed_sql=seed_path.read_text(encoding="utf-8") if seed_path else None)
 
     report = EvalReport()
     for case in spec.get("cases", []):

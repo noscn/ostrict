@@ -77,7 +77,7 @@ def test_cli_export_and_import_end_to_end(tmp_path):
         text=True,
     )
     assert run.returncode == 0, run.stderr
-    assert json.loads(osi_file.read_text())["semantic_model"]["name"] == "ecommerce"
+    assert json.loads(osi_file.read_text(encoding="utf-8"))["semantic_model"]["name"] == "ecommerce"
 
     run = subprocess.run([*cli, "import", str(osi_file), "-o", str(native_file)], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
@@ -85,7 +85,8 @@ def test_cli_export_and_import_end_to_end(tmp_path):
 
     # a vanilla OSI file with a numeric dimension is refused (exit 1, nothing written) unless --no-lint
     bad = tmp_path / "bad.osi.yaml"
-    bad.write_text(_with_numeric_dimension(yaml.safe_load(export_osi(_fresh(), strip_extensions=True).text)))
+    vanilla = yaml.safe_load(export_osi(_fresh(), strip_extensions=True).text)
+    bad.write_text(_with_numeric_dimension(vanilla), encoding="utf-8")
     rejected = tmp_path / "rejected.yaml"
     run = subprocess.run([*cli, "import", str(bad), "-o", str(rejected)], capture_output=True, text=True)
     assert run.returncode == 1 and "ERR_NUMERIC_IN_DIMENSIONS" in run.stderr
