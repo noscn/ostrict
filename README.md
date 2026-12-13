@@ -31,7 +31,8 @@ This project makes the semantic model a **blueprint, never a materialization**:
   child→parent (zero fan-out), different grains drill across via `UNION ALL`,
   a metric is always required, partition filters are pushed into each table's
   own subquery (the only placement BigQuery honors on joined tables), `LIMIT`
-  is injected and capped, and a dry-run byte ceiling refuses runaway scans.
+  is injected and capped, and on BigQuery and Snowflake a dry-run byte ceiling
+  refuses runaway scans (Postgres gets a statement timeout instead).
   One view file compiles unchanged for BigQuery, Snowflake, Postgres or
   DuckDB, and exchanges via OSI — no lock-in to outgrow.
 - **Scaffolding & studio.** `ostrict scaffold` drafts a lint-clean view from
@@ -60,7 +61,7 @@ hint: query that dimension with metrics based on its own table, or drop it
 ## Quickstart
 
 ```bash
-pip install "ostrict[mcp,duckdb]"    # zero-cloud local demo; add [bigquery] or [postgres] for warehouses, [ui] for the studio
+pip install "ostrict[mcp,duckdb]"    # zero-cloud local demo; add [bigquery], [postgres] or [snowflake] (experimental) for warehouses, [ui] for the studio
 ```
 
 Or from source, with the full test suite:
@@ -103,6 +104,15 @@ Postgres has no byte estimate, so the timeout is the cost guard there.
 In a view whose `dialect:` is `postgres`, write table and column names exactly
 as the database spells them: names with uppercase letters (`LDS.LDS_MEM_MEMBER`)
 are quoted in the compiled SQL, so Postgres does not fold them to lowercase.
+
+For Snowflake (**experimental**: tested against a simulated connection, not yet
+on a live account), copy `examples/config.snowflake.example.yml`. Credentials stay in
+Snowflake's own `connections.toml` (`connection_name:`), or use a key pair or
+`externalbrowser`; a password in the config file is refused. Snowflake has no
+read-only transaction, so the connector refuses anything but a single `SELECT`
+(and you should still give it a read-only role). `max_bytes` is checked against
+`EXPLAIN USING JSON` before the query runs, and `statement_timeout_ms` becomes
+the session's `STATEMENT_TIMEOUT_IN_SECONDS`.
 
 ## Writing a semantic view
 
@@ -236,7 +246,7 @@ src/ostrict/
 ├── ui/            # local read-only visual studio (join DAG + linter overlay)
 ├── linter/        # SV-R1..R10 engine: structure / logic / governance rules
 ├── compiler/      # join-graph resolver, FinOps guardrails, sqlglot SQL builder
-├── connectors/    # DuckDB, BigQuery (dry-run + byte cap), Postgres (read-only + timeout), protocol
+├── connectors/    # DuckDB, BigQuery (byte cap), Postgres (read-only + timeout), Snowflake (experimental), protocol
 ├── plugins/       # open-core lifecycle hooks
 ├── eval/          # Golden Questions runner (deterministic, no LLM)
 └── mcp_server/    # the five MCP tools over stdio

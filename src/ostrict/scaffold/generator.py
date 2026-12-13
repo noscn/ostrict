@@ -77,7 +77,7 @@ def _col_sql(name: str, dialect: str) -> str:
     return exp.column(exp.to_identifier(name, quoted=True)).sql(dialect=dialect or None)
 
 _NUMERIC = ("INT", "BIGINT", "SMALLINT", "TINYINT", "DECIMAL", "NUMERIC", "BIGNUMERIC", "BIGDECIMAL",
-            "DOUBLE", "FLOAT", "REAL")
+            "DOUBLE", "FLOAT", "REAL", "NUMBER")
 _STRINGY = ("VARCHAR", "TEXT", "STRING", "CHAR")
 _SAMPLE_CAP = 15  # SV-R6.7: declare Values: only for genuinely low-cardinality columns
 

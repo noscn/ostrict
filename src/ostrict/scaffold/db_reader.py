@@ -32,6 +32,9 @@ SAMPLE_LIMIT = 21  # > the 15-value Values: cap, so "too many" is detectable
 def read_schema(connector: WarehouseConnector, models: list[str]) -> list[TableDraft]:
     if not models:
         raise CompilerError(ERR_PARSE, "schema mode needs --models with (schema-qualified) table names")
+    if connector.dialect == "snowflake":
+        # Snowflake stores unquoted names in uppercase: shop.orders is SHOP.ORDERS in its catalog
+        models = [m if '"' in m else m.upper() for m in models]
     by_schema: dict[str, list[str]] = {}
     for m in models:
         schema, _, table = m.rpartition(".")
@@ -155,14 +158,19 @@ def _apply_declared_fks(drafts: dict[tuple[str, str], TableDraft], keys: _Keys) 
 
 
 def _columns(connector: WarehouseConnector, schema: str, tables: list[str]) -> list[dict]:
-    names = [exp.Literal.string(t) for t in sorted(set(tables))]
+    names = [exp.Literal.string(t.replace('"', "")) for t in sorted(set(tables))]
     cond: exp.Expression = exp.column("table_name").isin(*names)
     if connector.dialect == "bigquery":
         source = sqlglot.to_table(f"{schema}.INFORMATION_SCHEMA.COLUMNS", dialect="bigquery")
     else:
         source = sqlglot.to_table("information_schema.columns")
-        default = "public" if connector.dialect == "postgres" else "main"
-        cond = exp.and_(cond, exp.column("table_schema").eq(exp.Literal.string(schema or default)))
+        if schema:
+            want: exp.Expression = exp.Literal.string(schema.replace('"', ""))
+        elif connector.dialect == "snowflake":
+            want = exp.func("CURRENT_SCHEMA")  # the connection's schema, as configured
+        else:
+            want = exp.Literal.string("public" if connector.dialect == "postgres" else "main")
+        cond = exp.and_(cond, exp.column("table_schema").eq(want))
     q = (
         exp.select("table_name", "column_name", "data_type", "ordinal_position")
         .from_(source)

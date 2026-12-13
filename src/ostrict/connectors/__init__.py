@@ -33,7 +33,16 @@ def from_config(cfg: dict, base_dir: str | Path = ".") -> WarehouseConnector:
             dsn=_postgres_dsn(cfg),
             statement_timeout_ms=int(cfg.get("statement_timeout_ms", 30_000)),
         )
-    raise ValueError(f"unknown connector type '{kind}' (duckdb | bigquery | postgres)")
+    if kind == "snowflake":
+        from .snowflake import SnowflakeConnector
+
+        own = {"type", "statement_timeout_ms", "max_bytes"}
+        return SnowflakeConnector(
+            connect_args={k: v for k, v in cfg.items() if k not in own},
+            statement_timeout_ms=int(cfg.get("statement_timeout_ms", 30_000)),
+            max_bytes=cfg.get("max_bytes"),
+        )
+    raise ValueError(f"unknown connector type '{kind}' (duckdb | bigquery | postgres | snowflake)")
 
 
 def _postgres_dsn(cfg: dict) -> str:
