@@ -47,6 +47,7 @@ from ..parsers.common import (
     _TYPE,
     _VALUES,
     build_view,
+    values_directive_safe,
 )
 
 _EXT = "strict_semantic"  # pre-rename namespace, kept for OSI document compatibility
@@ -376,7 +377,7 @@ def import_osi(
     (``ensure_valid``) — external models cannot bypass the ground rules.
     """
     if isinstance(source, Path):
-        origin, text = source.name, source.read_text()
+        origin, text = source.name, source.read_text(encoding="utf-8")
     else:
         origin, text = "osi", source
     try:
@@ -452,12 +453,12 @@ def to_native_yaml(view: SemanticView) -> str:
             comment = d.comment
             if d.values and not _VALUES.search(comment):
                 for v in d.values:
-                    if not v or "," in v or "." in v or v != v.strip():
+                    if not values_directive_safe(v):
                         raise CompilerError(
                             ERR_PARSE,
                             f"dimension {d.table}.{d.name}: value '{v}' cannot be written as a "
-                            "'Values:' comment directive (commas and periods delimit the native "
-                            "grammar); rename the value or drop the enumeration",
+                            "'Values:' comment directive (commas and sentence-ending periods delimit "
+                            "the native grammar); rename the value or drop the enumeration",
                         )
                 comment = (comment.rstrip() + " " if comment.strip() else "") + "Values: " + ", ".join(d.values) + "."
             if d.synonyms:

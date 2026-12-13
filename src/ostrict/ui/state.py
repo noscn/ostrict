@@ -34,7 +34,7 @@ class UIState:
         self.lint_config = lint_config
         self.config_path: Path | None = None
         if p.is_file() and p.suffix.lower() in (".yml", ".yaml"):
-            doc = yaml.safe_load(p.read_text()) or {}
+            doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
             if isinstance(doc, dict) and "tables" not in doc and "views" in doc:
                 self.config_path = p  # an ostrict.yml config, not a view spec
                 if self.lint_config is None:

@@ -4,8 +4,8 @@ import importlib
 import shutil
 import subprocess
 import sys
+import sysconfig
 from importlib.metadata import distribution
-from pathlib import Path
 
 import pytest
 from conftest import FIXTURES
@@ -19,11 +19,13 @@ def test_console_scripts_old_and_new():
         "strict-semantic": "ostrict.cli:main",
         "strict-semantic-mcp": "ostrict.mcp_server.server:main",
     }
-    bindir = Path(sys.executable).parent  # console scripts land next to the interpreter
+    # the install's own scripts dir: next to the interpreter in a venv or on POSIX, but
+    # <prefix>\Scripts on a system Windows Python; which() also adds Windows' '.exe'
+    bindir = sysconfig.get_path("scripts")
     for script in ("ostrict", "strict-semantic"):
-        run = subprocess.run(
-            [str(bindir / script), "lint", str(FIXTURES / "ecommerce.sql")], capture_output=True, text=True
-        )
+        exe = shutil.which(script, path=bindir)
+        assert exe, f"console script '{script}' not installed in {bindir}"
+        run = subprocess.run([exe, "lint", str(FIXTURES / "ecommerce.sql")], capture_output=True, text=True)
         assert run.returncode == 0, (script, run.stderr)
 
 
@@ -33,7 +35,7 @@ def test_config_env_var_priority_and_fallback(tmp_path, monkeypatch):
     views.mkdir()
     shutil.copy(FIXTURES / "ecommerce.yaml", views / "ecommerce.yaml")
     cfg = tmp_path / "ostrict.yml"
-    cfg.write_text("views: ./views\nconnector:\n  type: duckdb\n")
+    cfg.write_text("views: ./views\nconnector:\n  type: duckdb\n", encoding="utf-8")
     from ostrict.mcp_server.server import _State
 
     monkeypatch.setenv("OSTRICT_CONFIG", str(cfg))

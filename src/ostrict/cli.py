@@ -17,16 +17,7 @@ from .parsers import load_view, load_views
 def _lint_config(path: str | None) -> LintConfig | None:
     if not path:
         return None
-    cfg = (yaml.safe_load(Path(path).read_text()) or {}).get("lint") or {}
-    kwargs = {}
-    if cfg.get("security_deny"):  # extend/replace the default deny-list from config
-        kwargs["security_deny"] = tuple(cfg["security_deny"])
-    return LintConfig(
-        security_allowlist=tuple(cfg.get("security_allowlist") or ()),
-        no_pk_tables=tuple(cfg.get("no_pk_tables") or ()),
-        no_primary_date_tables=tuple(cfg.get("no_primary_date_tables") or ()),
-        **kwargs,
-    )
+    return LintConfig.from_mapping((yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("lint"))
 
 
 def _views_from(paths: list[str]):
@@ -80,7 +71,7 @@ def cmd_export(args) -> int:
     for w in out.warnings:
         print(f"warning: {w}", file=sys.stderr)
     if args.output:
-        Path(args.output).write_text(out.text)
+        Path(args.output).write_text(out.text, encoding="utf-8")
     else:
         print(out.text, end="")
     return 0
@@ -98,7 +89,7 @@ def cmd_import(args) -> int:
             return 1  # ERROR findings refuse the conversion; --no-lint writes it for inspection
     text = to_native_yaml(view)
     if args.output:
-        Path(args.output).write_text(text)
+        Path(args.output).write_text(text, encoding="utf-8")
     else:
         print(text, end="")
     return 0
@@ -111,7 +102,7 @@ def cmd_scaffold(args) -> int:
     connector = None
     if args.connector:
         cfg_path = Path(args.connector).resolve()
-        cfg = yaml.safe_load(cfg_path.read_text()) or {}
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         connector = from_config(cfg.get("connector") or cfg, cfg_path.parent)
     result = scaffold_view(
         from_dbt=args.from_dbt,
@@ -129,7 +120,7 @@ def cmd_scaffold(args) -> int:
     if not result.report.ok:
         print(result.report.render(), file=sys.stderr)
     if args.output:
-        Path(args.output).write_text(result.text)
+        Path(args.output).write_text(result.text, encoding="utf-8")
     else:
         print(result.text, end="")
     return 0 if result.report.ok else 1  # the draft is still written: it is a starting point, not a gate
@@ -140,7 +131,7 @@ def cmd_ui(args) -> int:
         from .ui.export import export_studio_html  # fastapi-free: works without the [ui] extras
 
         html = export_studio_html(args.path, lint_config=_lint_config(args.config))
-        Path(args.export).write_text(html)
+        Path(args.export).write_text(html, encoding="utf-8")
         print(f"wrote {args.export} — standalone studio snapshot, opens in any browser with no server")
         return 0
     try:

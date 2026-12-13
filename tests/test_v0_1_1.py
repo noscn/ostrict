@@ -95,7 +95,7 @@ def test_mcp_state_reparses_specs_only_on_change(tmp_path, monkeypatch):
     views_dir.mkdir()
     spec = views_dir / "ecommerce.yaml"
     shutil.copy(FIXTURES / "ecommerce.yaml", spec)
-    (tmp_path / "ostrict.yml").write_text("views: ./views\nconnector:\n  type: duckdb\n")
+    (tmp_path / "ostrict.yml").write_text("views: ./views\nconnector:\n  type: duckdb\n", encoding="utf-8")
     monkeypatch.delenv("OSTRICT_CONFIG", raising=False)
     monkeypatch.setenv("STRICT_SEMANTIC_CONFIG", str(tmp_path / "ostrict.yml"))
     from ostrict.mcp_server.server import _State

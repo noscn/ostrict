@@ -20,7 +20,7 @@ def view():
 
 @pytest.fixture(scope="session")
 def connector():
-    return DuckDBConnector(seed_sql=(FIXTURES / "seed_ecommerce.sql").read_text())
+    return DuckDBConnector(seed_sql=(FIXTURES / "seed_ecommerce.sql").read_text(encoding="utf-8"))
 
 
 def normalize(rows: list[dict]) -> list[dict]:
