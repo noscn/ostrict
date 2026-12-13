@@ -308,7 +308,7 @@ column types shaped these fixes:
     to `ui/state.py`, so the server and the exporter share one resolution
     + fingerprint cache.
 
-# Unreleased — correctness fixes from end-to-end probing
+# v0.5.7 — correctness fixes from end-to-end probing
 
 34. **A grained upper bound no longer prunes away its own last period.**
     `order_date__month <= '2026-03-01'` keeps every day of March, but the
