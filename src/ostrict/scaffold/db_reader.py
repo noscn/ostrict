@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from typing import NamedTuple
 
 import sqlglot
 from sqlglot import exp
@@ -56,15 +57,27 @@ def read_schema(connector: WarehouseConnector, models: list[str]) -> list[TableD
             d.name = re.sub(r"[^A-Za-z0-9_]", "_", f"{schema}_{tname}")
             d.notes.append(f"renamed from '{tname}': the same table name exists in another selected schema")
 
+    # Postgres declares its keys: read them instead of guessing from names
+    keys = _pg_keys(connector, by_schema) if connector.dialect == "postgres" else None
+
     confident: dict[tuple[str, str], TableDraft] = {}
     for (schema, tname), d in drafts.items():
+        if keys and (schema, tname) in keys.pks:
+            d.primary_key = keys.pks[(schema, tname)]
+            confident[(schema, tname)] = d
+            continue
         # the PK heuristic works on the PHYSICAL table name: a draft renamed to
         # 's1_orders' must still find 'order_id', not hunt for 's1_order_id'
         d.primary_key, note = guess_primary_key(tname, [c.name for c in d.columns])
+        if keys is not None:
+            note = f"no PRIMARY KEY constraint in the database; {note or 'guessed from the column name'}"
         if note:
             d.notes.append(note)
         else:
             confident[(schema, tname)] = d
+    if keys is not None and keys.fks:  # declared foreign keys win over name matching
+        _apply_declared_fks(drafts, keys)
+        return list(drafts.values())
     for (schema, _), d in drafts.items():
         for c in d.columns:
             if not c.name.endswith("_id"):
@@ -81,6 +94,65 @@ def read_schema(connector: WarehouseConnector, models: list[str]) -> list[TableD
     return list(drafts.values())
 
 
+class _Keys(NamedTuple):
+    pks: dict[tuple[str, str], list[str]]  # (schema, table) -> PK columns in key order
+    fks: list[tuple[tuple[str, str], list[str], tuple[str, str], list[str]]]  # child, cols, parent, parent cols
+
+
+def _pg_keys(connector: WarehouseConnector, by_schema: dict[str, list[str]]) -> _Keys:
+    """Declared PRIMARY KEY and FOREIGN KEY constraints of the selected tables (catalog only)."""
+    lit = lambda s: exp.Literal.string(s).sql(dialect="postgres")  # noqa: E731 - quoted, never concatenated raw
+    selected = " OR ".join(
+        f"(ns.nspname = {lit(schema or 'public')} AND src.relname IN ({', '.join(lit(t) for t in sorted(set(tabs)))}))"
+        for schema, tabs in sorted(by_schema.items())
+    )
+    cols = (
+        "ARRAY(SELECT a.attname::text FROM unnest(con.{key}) WITH ORDINALITY AS k(n, i) "
+        "JOIN pg_attribute a ON a.attrelid = con.{rel} AND a.attnum = k.n ORDER BY k.i)"
+    )
+    rows = connector.execute(
+        "SELECT con.contype::text AS kind, ns.nspname::text AS schema_name, src.relname::text AS table_name, "
+        f"{cols.format(key='conkey', rel='conrelid')} AS cols, "
+        "refns.nspname::text AS ref_schema, ref.relname::text AS ref_table, "
+        f"{cols.format(key='confkey', rel='confrelid')} AS ref_cols "
+        "FROM pg_constraint con "
+        "JOIN pg_class src ON src.oid = con.conrelid "
+        "JOIN pg_namespace ns ON ns.oid = src.relnamespace "
+        "LEFT JOIN pg_class ref ON ref.oid = con.confrelid "
+        "LEFT JOIN pg_namespace refns ON refns.oid = ref.relnamespace "
+        f"WHERE con.contype IN ('p', 'f') AND ({selected}) "
+        "ORDER BY schema_name, table_name, con.conname"
+    )
+    # map back to the caller's schema spelling ('' for unqualified models means 'public')
+    spelled = {(s or "public"): s for s in by_schema}
+    pks: dict[tuple[str, str], list[str]] = {}
+    fks = []
+    for r in rows:
+        child = (spelled.get(r["schema_name"], r["schema_name"]), r["table_name"])
+        if r["kind"] == "p":
+            pks[child] = list(r["cols"])
+        else:
+            parent = (spelled.get(r["ref_schema"], r["ref_schema"]), r["ref_table"])
+            fks.append((child, list(r["cols"]), parent, list(r["ref_cols"])))
+    return _Keys(pks, fks)
+
+
+def _apply_declared_fks(drafts: dict[tuple[str, str], TableDraft], keys: _Keys) -> None:
+    for child, cols, parent, ref_cols in keys.fks:
+        d, p = drafts.get(child), drafts.get(parent)
+        if d is None:
+            continue
+        if p is None:
+            d.notes.append(f"foreign key {cols} -> {parent[0]}.{parent[1]} skipped: that table is not selected")
+        elif len(cols) != 1:
+            d.notes.append(
+                f"composite foreign key {cols} -> '{p.name}' {ref_cols} is not drafted; add it by hand"
+            )
+        else:
+            d.relationships.append(RelDraft(column=cols[0], parent=p.name, parent_column=ref_cols[0]))
+            d.notes.append(f"relationship to '{p.name}' from the declared foreign key on '{cols[0]}'")
+
+
 def _columns(connector: WarehouseConnector, schema: str, tables: list[str]) -> list[dict]:
     names = [exp.Literal.string(t) for t in sorted(set(tables))]
     cond: exp.Expression = exp.column("table_name").isin(*names)
@@ -88,7 +160,8 @@ def _columns(connector: WarehouseConnector, schema: str, tables: list[str]) -> l
         source = sqlglot.to_table(f"{schema}.INFORMATION_SCHEMA.COLUMNS", dialect="bigquery")
     else:
         source = sqlglot.to_table("information_schema.columns")
-        cond = exp.and_(cond, exp.column("table_schema").eq(exp.Literal.string(schema or "main")))
+        default = "public" if connector.dialect == "postgres" else "main"
+        cond = exp.and_(cond, exp.column("table_schema").eq(exp.Literal.string(schema or default)))
     q = (
         exp.select("table_name", "column_name", "data_type", "ordinal_position")
         .from_(source)

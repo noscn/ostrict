@@ -1,0 +1,15 @@
+# Postgres MCP config template — copy, fill in, keep OUT of the public repo.
+views: ./views                      # your private semantic view specs
+connector:
+  type: postgres
+  # A libpq DSN WITHOUT a password; a password here is refused at startup.
+  # libpq reads the password from PGPASSWORD or the pgpass file
+  # (~/.pgpass, or %APPDATA%\postgresql\pgpass.conf on Windows).
+  dsn: host=db.internal port=5432 dbname=shop user=ostrict_ro
+  # dsn_env: OSTRICT_PG_DSN         # alternative: take the whole DSN from this env var
+  statement_timeout_ms: 30000       # every statement runs READ ONLY with this timeout
+limits:
+  default_limit: 1000
+  max_limit: 10000
+lint:
+  security_allowlist: []

@@ -10,12 +10,17 @@ the config file's folder):
 
     views: ./views                   # a folder of specs, or one .sql/.yaml file
     connector:
-      type: duckdb                   # duckdb | bigquery
+      type: duckdb                   # duckdb | bigquery | postgres
       seed: ./seed.sql               # duckdb: optional fixture SQL
       # type: bigquery
       # project: my-project
       # credentials: /path/sa.json   # omit to use ADC
       # max_bytes: 100000000000      # refuse queries scanning more (dry-run)
+      # type: postgres
+      # dsn: host=db.internal dbname=shop user=ostrict_ro   # no password here:
+      #                                # PGPASSWORD or the pgpass file holds it
+      # dsn_env: OSTRICT_PG_DSN      # or: read the whole DSN from this env var
+      # statement_timeout_ms: 30000  # per-statement cap (READ ONLY transaction)
     limits:
       default_limit: 1000
       max_limit: 10000

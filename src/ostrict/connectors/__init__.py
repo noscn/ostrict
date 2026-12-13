@@ -26,4 +26,31 @@ def from_config(cfg: dict, base_dir: str | Path = ".") -> WarehouseConnector:
             max_bytes=cfg.get("max_bytes"),
             location=cfg.get("location"),
         )
-    raise ValueError(f"unknown connector type '{kind}' (duckdb | bigquery)")
+    if kind == "postgres":
+        from .postgres import PostgresConnector
+
+        return PostgresConnector(
+            dsn=_postgres_dsn(cfg),
+            statement_timeout_ms=int(cfg.get("statement_timeout_ms", 30_000)),
+        )
+    raise ValueError(f"unknown connector type '{kind}' (duckdb | bigquery | postgres)")
+
+
+def _postgres_dsn(cfg: dict) -> str:
+    """``dsn:`` in the file (no password allowed there), or ``dsn_env:`` naming an env var."""
+    import os
+
+    from psycopg.conninfo import conninfo_to_dict
+
+    if cfg.get("dsn_env"):
+        dsn = os.environ.get(cfg["dsn_env"])
+        if not dsn:
+            raise ValueError(f"postgres connector: environment variable '{cfg['dsn_env']}' is not set")
+        return dsn
+    dsn = str(cfg.get("dsn") or "")
+    if conninfo_to_dict(dsn).get("password"):
+        raise ValueError(
+            "postgres connector: the dsn in the config file contains a password; remove it and keep the "
+            "password in the pgpass file or PGPASSWORD (or move the whole dsn to an env var via dsn_env)"
+        )
+    return dsn

@@ -60,7 +60,7 @@ hint: query that dimension with metrics based on its own table, or drop it
 ## Quickstart
 
 ```bash
-pip install "ostrict[mcp,duckdb]"    # zero-cloud local demo; add [bigquery] for warehouses, [ui] for the studio
+pip install "ostrict[mcp,duckdb]"    # zero-cloud local demo; add [bigquery] or [postgres] for warehouses, [ui] for the studio
 ```
 
 Or from source, with the full test suite:
@@ -91,6 +91,15 @@ claude mcp add ostrict -e OSTRICT_CONFIG=$PWD/examples/config.duckdb.yml -- $PWD
 
 For BigQuery, copy `examples/config.bigquery.example.yml`, point `views:` at
 your private spec folder, and set `max_bytes`.
+
+For Postgres, copy `examples/config.postgres.example.yml` and give it a
+libpq `dsn` **without a password** (a password in the config file is refused):
+libpq reads it from `PGPASSWORD` or your pgpass file. Alternatively, set
+`dsn_env` to the name of an environment variable that holds the whole DSN.
+Every statement runs in its own `READ ONLY` transaction under
+`statement_timeout_ms` (default 30000). Both are set per transaction, so they
+still hold behind transaction-mode poolers such as PgBouncer, Supabase and Neon.
+Postgres has no byte estimate, so the timeout is the cost guard there.
 
 ## Writing a semantic view
 
@@ -142,7 +151,10 @@ opt-in `--infer-types` drafts untyped `*At`/`*_at`/`*Date` columns as time
 dimensions, labeled as inferences. Engineers can pin decisions in dbt with
 `meta: {semantic: {kind: fact|dimension|skip, values: [...]}}`, so a
 regenerated scaffold keeps their tuning. Connector mode reads
-`INFORMATION_SCHEMA` instead and guesses keys and joins from `*_id` naming;
+`INFORMATION_SCHEMA` instead and guesses keys and joins from `*_id` naming
+(on Postgres it reads the declared constraints instead: a table without a
+`PRIMARY KEY` falls back to the naming guess, and joins come from the declared
+`FOREIGN KEY`s whenever the selected tables have any);
 `--sample-values` additionally runs a bounded `SELECT DISTINCT … LIMIT 21`
 per text column. Every keyed table gets a `COUNT` metric, sequence-like
 columns get no sample `SUM`, and columns that merely look like personal data
@@ -221,7 +233,7 @@ src/ostrict/
 ├── ui/            # local read-only visual studio (join DAG + linter overlay)
 ├── linter/        # SV-R1..R10 engine: structure / logic / governance rules
 ├── compiler/      # join-graph resolver, FinOps guardrails, sqlglot SQL builder
-├── connectors/    # DuckDB, BigQuery (dry-run + byte cap), protocol
+├── connectors/    # DuckDB, BigQuery (dry-run + byte cap), Postgres (read-only + timeout), protocol
 ├── plugins/       # open-core lifecycle hooks
 ├── eval/          # Golden Questions runner (deterministic, no LLM)
 └── mcp_server/    # the five MCP tools over stdio
