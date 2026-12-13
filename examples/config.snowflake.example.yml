@@ -1,0 +1,24 @@
+# Snowflake MCP config template — copy, fill in, keep OUT of the public repo.
+views: ./views                      # your private semantic view specs
+connector:
+  type: snowflake
+  # Recommended: name a connection from Snowflake's own connections.toml
+  # (~/.snowflake/connections.toml, or %USERPROFILE%\.snowflake\connections.toml),
+  # which holds the account, user and credentials. Passwords here are refused.
+  connection_name: ostrict
+  # Or spell it out with a non-password authenticator:
+  # account: myorg-myaccount
+  # user: OSTRICT_RO
+  # authenticator: SNOWFLAKE_JWT     # with private_key_file, or: externalbrowser
+  # private_key_file: /path/to/rsa_key.p8
+  warehouse: ANALYTICS_XS
+  database: ANALYTICS
+  schema: SALES                     # unqualified --models resolve here
+  role: OSTRICT_READ_ONLY           # use a read-only role: the connector only runs SELECTs, but defend in depth
+  statement_timeout_ms: 30000       # STATEMENT_TIMEOUT_IN_SECONDS for the session (rounded up)
+  max_bytes: 100000000000           # EXPLAIN-based guard: refuse queries scanning > 100 GB after pruning
+limits:
+  default_limit: 1000
+  max_limit: 10000
+lint:
+  security_allowlist: []

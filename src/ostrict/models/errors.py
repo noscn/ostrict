@@ -45,6 +45,7 @@ ERR_UNKNOWN_FIELD = "ERR_UNKNOWN_FIELD"
 ERR_UNKNOWN_VIEW = "ERR_UNKNOWN_VIEW"
 ERR_INVALID_FILTER = "ERR_INVALID_FILTER"
 ERR_COST_LIMIT = "ERR_COST_LIMIT"
+ERR_READ_ONLY = "ERR_READ_ONLY"  # a connector refused a statement that is not a single SELECT
 
 
 @dataclass(frozen=True)

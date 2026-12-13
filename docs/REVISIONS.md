@@ -328,3 +328,49 @@ column types shaped these fixes:
 38. **`Values:` ends at a sentence-ending period**, so values may contain dots
     (`Values: v1.2, v2.0.`); `to_native_yaml` refuses only values that would not
     round-trip.
+
+# v0.6.0 — Postgres and Snowflake connectors
+
+39. **Postgres is a warehouse connector.** `connector: {type: postgres}` takes a
+    libpq `dsn` (or `dsn_env`, the name of an environment variable holding it)
+    and refuses a DSN that carries a password: libpq reads it from `PGPASSWORD`
+    or the pgpass file, never from ostrict's config. Every statement runs in its
+    own `READ ONLY` transaction under `statement_timeout_ms` (default 30000),
+    set per transaction so both survive transaction-mode poolers (PgBouncer,
+    Supabase, Neon). A dropped connection is reopened on the next call. Postgres
+    reports plan costs, not bytes, so there is no `max_bytes` dry run here: the
+    timeout is the cost guard. Install with `ostrict[postgres]`.
+40. **Scaffolding from Postgres reads declared keys.** `PRIMARY KEY` and
+    `FOREIGN KEY` constraints become the draft's keys and relationships; a
+    table without a primary key falls back to the naming guess (and says so),
+    and when the selected tables declare any foreign key, joins come only from
+    the declared ones. Composite foreign keys, and keys to tables outside the
+    selection, become notes instead of relationships.
+41. **A postgres view names things exactly as the catalog spells them.**
+    Postgres folds unquoted names to lowercase, so a schema like `APP` with
+    tables like `APP_CUSTOMER` was unreachable: the compiled SQL looked up
+    `app.app_customer`. When the view's dialect is `postgres`, every name
+    with an uppercase letter is now quoted in the compiled SQL (lowercase names
+    stay bare: for Postgres both forms mean the same). Views in other dialects
+    are unchanged — Snowflake folds the other way.
+42. **Scaffolded columns named like SQL functions stay columns.** A column
+    called `current_time`, `user` or `current_date` was drafted bare, so the
+    draft computed the function instead of reading the column (and the linter
+    then rejected it as non-deterministic). The scaffold now quotes such names,
+    and `--sample-values` quotes every column it samples.
+43. **Snowflake connector (experimental).** The README promised views compile
+    for Snowflake, but nothing could run them there. `connector: {type:
+    snowflake}` connects through a named entry in Snowflake's own
+    `connections.toml` (or a key pair / `externalbrowser`); passwords, tokens and
+    key passphrases in ostrict's config are refused. Snowflake has no read-only
+    transaction, so the connector refuses anything but exactly one `SELECT`
+    (new code `ERR_READ_ONLY`) before it reaches the warehouse — the role
+    should be read-only too. `max_bytes` refuses a query whose
+    `EXPLAIN USING JSON` assigns more bytes than the cap, as BigQuery's dry run
+    does; `statement_timeout_ms` becomes `STATEMENT_TIMEOUT_IN_SECONDS`. Rows
+    come back under the names the query wrote (Snowflake upper-cases unquoted
+    output names), so results look the same on every warehouse. Scaffolding
+    reads Snowflake's uppercase catalog from lowercase model names, and
+    `NUMBER` columns draft as numeric facts. Install with `ostrict[snowflake]`.
+    Experimental: tested against a simulated connection only, not yet against
+    a live account.
