@@ -33,6 +33,22 @@ def canonical(sql: str, dialect: str) -> str:
     return _parse(sql, dialect).sql(dialect=dialect or None)
 
 
+def exact_names(tree: exp.Expression) -> exp.Expression:
+    """Quote every unquoted identifier that is not all lowercase, in a copy of ``tree``.
+
+    Postgres folds unquoted names to lowercase, so ``LDS.LDS_MEM_MEMBER`` would
+    look up ``lds.lds_mem_member``. A view written in the postgres dialect names
+    tables and columns exactly as the catalog spells them; quoting the ones with
+    uppercase keeps that spelling. Lowercase names stay unquoted: for Postgres the
+    two forms mean the same thing, and the emitted SQL stays readable.
+    """
+    tree = tree.copy()
+    for ident in tree.find_all(exp.Identifier):
+        if not ident.quoted and ident.name != ident.name.lower():
+            ident.set("quoted", True)
+    return tree
+
+
 class Partition(BaseModel):
     """FinOps hint: ``column`` is this table's physical partition column, bounded by
     filters on the view-wide dimension ``dimension`` within

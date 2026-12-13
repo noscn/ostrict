@@ -132,6 +132,39 @@ def test_scaffold_reads_declared_keys_not_guesses(pg):
     assert any("no PRIMARY KEY constraint" in n for n in drafts["daily_inventory_snapshot"].notes)
 
 
+UPPER = """
+DROP SCHEMA IF EXISTS "LDS_T" CASCADE;
+CREATE SCHEMA "LDS_T";
+CREATE TABLE "LDS_T"."RUN" ("RUN_ID" int PRIMARY KEY, "STATUS" text, "current_time" timestamp);
+CREATE TABLE "LDS_T"."PERIOD" ("PERIOD" text PRIMARY KEY, "CURRENT_RUN_ID" int REFERENCES "LDS_T"."RUN" ("RUN_ID"),
+                               "OPENED_AT" date);
+INSERT INTO "LDS_T"."RUN" VALUES (1, 'PUBLISHED', '2026-01-05 10:00'), (2, 'DRAFT', '2026-01-06 10:00');
+INSERT INTO "LDS_T"."PERIOD" VALUES ('2026-01', 1, '2026-01-01'), ('2026-02', 1, '2026-02-01'),
+                                    ('2026-03', 2, '2026-03-01');
+"""
+
+
+@needs_pg
+def test_uppercase_catalog_names_round_trip(pg):
+    """Scaffold -> view -> compile -> execute on a schema whose names are all uppercase
+    (Postgres folds unquoted names to lowercase, so unquoted SQL cannot reach them),
+    plus a column named like the CURRENT_TIME function."""
+    from ostrict.scaffold import scaffold_view
+    from ostrict.scaffold.db_reader import sample_values
+
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        admin.execute(UPPER)
+    drafts = {d.name: d for d in read_schema(pg, ["LDS_T.RUN", "LDS_T.PERIOD"])}
+    assert drafts["PERIOD"].relationships[0].column == "CURRENT_RUN_ID"
+    assert sample_values(pg, "LDS_T.RUN", "STATUS") == ["DRAFT", "PUBLISHED"]
+    assert len(sample_values(pg, "LDS_T.RUN", "current_time")) == 2  # the column, not the clock
+
+    res = scaffold_view(connector=pg, models=["LDS_T.RUN", "LDS_T.PERIOD"], name="lds_t", sample_values=True)
+    assert '"current_time"' in res.text
+    got = execute_semantic_query(res.view, {"metrics": ["PERIOD_count"], "dimensions": ["STATUS"]}, pg)
+    assert sorted((r["STATUS"], r["PERIOD_count"]) for r in got.rows) == [("DRAFT", 1), ("PUBLISHED", 2)]
+
+
 # --------------------------------------------------------------------------- config (no server needed)
 
 

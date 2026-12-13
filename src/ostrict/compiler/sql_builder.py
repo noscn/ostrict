@@ -20,7 +20,7 @@ import re
 import sqlglot
 from sqlglot import exp
 
-from ..models.ast import Dimension, Metric, SemanticView
+from ..models.ast import Dimension, Metric, SemanticView, exact_names
 from ..models.errors import (
     ERR_FANOUT_JOIN_FORBIDDEN,
     ERR_INVALID_FILTER,
@@ -48,6 +48,14 @@ _OPS = {
     "<=": exp.LTE,
 }
 _SELECT_SOURCE = re.compile(r"^\s*(select|with)\b", re.I)
+
+
+def _render(view: SemanticView, tree: exp.Expression, dialect: str) -> str:
+    """The one place a compiled tree becomes SQL text. A postgres view names its
+    tables and columns exactly as the catalog spells them (see ``exact_names``)."""
+    if view.dialect == "postgres":
+        tree = exact_names(tree)
+    return tree.sql(dialect=dialect or None, pretty=True)
 
 
 # --------------------------------------------------------------------------- expressions
@@ -370,7 +378,7 @@ def build_query(
     outer = outer.limit(resolve_limit(request.limit, config))
 
     return CompiledQuery(
-        sql=outer.sql(dialect=dialect or None, pretty=True),
+        sql=_render(view, outer, dialect),
         dialect=dialect or "",
         columns=columns,
         tables=sorted(used_tables),
@@ -440,7 +448,7 @@ def build_dimension_values_query(
     sel = sel.limit(max(1, min(limit, 50)))
 
     return CompiledQuery(
-        sql=sel.sql(dialect=dialect or None, pretty=True),
+        sql=_render(view, sel, dialect),
         dialect=dialect or "",
         columns=["value"],
         tables=sorted(tables),

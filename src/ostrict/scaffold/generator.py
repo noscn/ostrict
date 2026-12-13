@@ -47,10 +47,34 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+import sqlglot
+from sqlglot import exp
+
 from ..interchange import to_native_yaml
 from ..linter import LintConfig, LintReport, lint
 from ..models.ast import SemanticView
 from ..parsers.common import build_view
+
+# SQL-standard niladic functions: bare, these return the session's value, not a column
+_NILADIC = {"user", "current_user", "session_user", "current_role", "current_catalog", "current_schema",
+            "current_date", "current_time", "current_timestamp", "localtime", "localtimestamp"}
+
+
+def _col_sql(name: str, dialect: str) -> str:
+    """A catalog column name as an expression that reads back as that column.
+
+    Most names are fine bare. A name that parses as something else — a keyword
+    function like ``current_time``, or one with spaces — is quoted, otherwise the
+    draft would silently compute the function instead of reading the column."""
+    if name.lower() in _NILADIC:
+        return exp.column(exp.to_identifier(name, quoted=True)).sql(dialect=dialect or None)
+    try:
+        node = sqlglot.parse_one(name, read=dialect or None)
+        if isinstance(node, exp.Column) and not node.table and node.name == name:
+            return name
+    except sqlglot.errors.ParseError:
+        pass
+    return exp.column(exp.to_identifier(name, quoted=True)).sql(dialect=dialect or None)
 
 _NUMERIC = ("INT", "BIGINT", "SMALLINT", "TINYINT", "DECIMAL", "NUMERIC", "BIGNUMERIC", "BIGDECIMAL",
             "DOUBLE", "FLOAT", "REAL")
@@ -445,7 +469,7 @@ def generate(
         final = names[(t.name, col.name)]
         if c["kind"] == "fact":
             raw_facts.append(
-                {"table": t.name, "name": final, "expr": col.name,
+                {"table": t.name, "name": final, "expr": _col_sql(col.name, dialect),
                  "comment": _sentence(col.description, f"Row-level numeric value {col.name} on {t.name}")}
             )
             if c["skip_sum"]:
@@ -473,14 +497,14 @@ def generate(
                 values = directive_safe(sampler(t.source, col.name))
             if values:
                 comment += f" Values: {', '.join(values)}."
-        raw_dims.append({"table": t.name, "name": final, "expr": col.name, "comment": comment})
+        raw_dims.append({"table": t.name, "name": final, "expr": _col_sql(col.name, dialect), "comment": comment})
 
     for t in tables:
         if not t.primary_key:
             continue
         pk = t.primary_key[0]
         raw_metrics.append(
-            {"table": t.name, "name": names[(t.name, f"{t.name}_count")], "expr": f"COUNT({pk})",
+            {"table": t.name, "name": names[(t.name, f"{t.name}_count")], "expr": f"COUNT({_col_sql(pk, dialect)})",
              "comment": f"Number of {t.name} rows, counted by {pk}. "
              f"Population: all rows of {t.name}. Additivity: additive."}
         )

@@ -100,6 +100,9 @@ Every statement runs in its own `READ ONLY` transaction under
 `statement_timeout_ms` (default 30000). Both are set per transaction, so they
 still hold behind transaction-mode poolers such as PgBouncer, Supabase and Neon.
 Postgres has no byte estimate, so the timeout is the cost guard there.
+In a view whose `dialect:` is `postgres`, write table and column names exactly
+as the database spells them: names with uppercase letters (`LDS.LDS_MEM_MEMBER`)
+are quoted in the compiled SQL, so Postgres does not fold them to lowercase.
 
 ## Writing a semantic view
 

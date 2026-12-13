@@ -22,6 +22,7 @@ import sqlglot
 from sqlglot import exp
 
 from ..connectors import WarehouseConnector
+from ..models.ast import exact_names
 from ..models.errors import ERR_PARSE, CompilerError
 from .generator import ColumnDraft, RelDraft, TableDraft, guess_primary_key
 
@@ -172,12 +173,17 @@ def _columns(connector: WarehouseConnector, schema: str, tables: list[str]) -> l
 
 
 def sample_values(connector: WarehouseConnector, source: str, column: str, limit: int = SAMPLE_LIMIT) -> list:
+    # ``column`` is the catalog's own spelling: always quoted, so a column named like
+    # a keyword (``current_time``) or in uppercase is read as that column
+    col = exp.column(exp.to_identifier(column, quoted=True))
     q = (
-        exp.select(exp.column(column))
+        exp.select(col)
         .distinct()
         .from_(sqlglot.to_table(source, dialect=connector.dialect))
-        .where(exp.column(column).is_(exp.Null()).not_())
+        .where(col.copy().is_(exp.Null()).not_())
         .limit(limit)
     )
+    if connector.dialect == "postgres":
+        q = exact_names(q)
     rows = connector.execute(q.sql(dialect=connector.dialect))
     return sorted((r[column] for r in rows), key=str)  # deterministic regardless of scan order
