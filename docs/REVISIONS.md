@@ -425,3 +425,11 @@ column types shaped these fixes:
     scaffold cannot join stay orphaned until the suggested joins are pasted,
     and the README now says what the scaffold cannot decide: which rows count,
     which date defines a period, what a metric must reconcile to.
+
+# v0.6.4 — republish with neutral example names
+
+49. **Examples and fixtures use neutral names.** The case-sensitive Postgres
+    examples (README, `models/ast.py`) and the tests behind them now use
+    generic schema and table names (`APP`, `APP_RUN`, `APP_PERIOD`,
+    `APP_CUSTOMER`). No behaviour change; 0.6.0–0.6.3 are superseded by this
+    release.
