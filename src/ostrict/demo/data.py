@@ -13,6 +13,11 @@ traps of revenue reporting:
 
 `finance_report()` applies these rules in plain Python, independently of any SQL, so the demo can
 compare query results against it.
+
+The schema is kept portable so the same data and view run on every engine ostrict supports:
+exchange rates are stored as integers (US dollars per unit x 10,000), flags as 0/1 integers, and
+the calendar is a real table. `TABLES` describes it once; `ddl()` and `insert_statements()` turn
+that description into SQL for a given engine.
 """
 
 from __future__ import annotations
@@ -22,12 +27,13 @@ import random
 import tempfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import ROUND_FLOOR, Decimal
+from decimal import Decimal
 from pathlib import Path
 
 YEAR = 2026
 SEED = 4242
 CENT = Decimal("0.01")
+RATE_SCALE = 10_000  # rates are stored as integers: US dollars per unit x 10,000
 
 MARKETS = [  # market, currency, market_name
     ("US", "USD", "United States"),
@@ -36,6 +42,7 @@ MARKETS = [  # market, currency, market_name
 ]
 MARKET_CURRENCY = {m[0]: m[1] for m in MARKETS}
 RATE_START, RATE_END = date(YEAR - 1, 12, 1), date(YEAR + 1, 2, 28)
+CALENDAR_START, CALENDAR_END = date(YEAR - 1, 1, 1), date(YEAR + 1, 12, 31)
 REPORT_COLUMNS = ("gross_revenue", "refunds", "net_revenue", "invoiced_orders")
 
 
@@ -44,7 +51,7 @@ class Customer:
     customer_id: int
     market: str
     signed_up_on: date
-    is_internal: bool
+    is_internal: int  # 1 for staff and QA accounts
 
 
 @dataclass
@@ -72,12 +79,12 @@ class Dataset:
     customers: list[Customer] = field(default_factory=list)
     orders: list[Order] = field(default_factory=list)
     refunds: list[Refund] = field(default_factory=list)
-    rates: dict[tuple[date, str], Decimal] = field(default_factory=dict)  # (day, currency) -> USD per unit
+    rates: dict[tuple[date, str], int] = field(default_factory=dict)  # (day, currency) -> USD x 10,000
 
 
-def to_usd(amount_cents: int, rate: Decimal) -> Decimal:
+def to_usd(amount_cents: int, rate_e4: int) -> Decimal:
     """Convert one amount, rounded down to the cent (the same rule as the view's SQL)."""
-    return (Decimal(amount_cents) * rate).to_integral_value(rounding=ROUND_FLOOR) * CENT
+    return Decimal(amount_cents * rate_e4 // RATE_SCALE) * CENT
 
 
 def generate(n_customers: int = 2000, seed: int = SEED) -> Dataset:
@@ -90,13 +97,13 @@ def generate(n_customers: int = 2000, seed: int = SEED) -> Dataset:
         for cur in level:
             if cur != "USD":
                 level[cur] *= 1 + rng.uniform(-0.004, 0.004)
-            ds.rates[(day, cur)] = Decimal(f"{level[cur]:.4f}")
+            ds.rates[(day, cur)] = round(level[cur] * RATE_SCALE)
         day += timedelta(days=1)
 
     for cid in range(1, n_customers + 1):
         market = rng.choices([m[0] for m in MARKETS], weights=[5, 2, 3])[0]
         signed = date(YEAR - 1, 1, 1) + timedelta(days=rng.randrange(365 + 330))
-        ds.customers.append(Customer(cid, market, signed, rng.random() < 0.03))
+        ds.customers.append(Customer(cid, market, signed, int(rng.random() < 0.03)))
 
     oid = rid = 0
     for c in ds.customers:
@@ -150,39 +157,130 @@ def finance_report(ds: Dataset) -> dict[tuple[date, str], dict[str, Decimal | in
     return rep
 
 
-def load_duckdb(con, ds: Dataset) -> None:
-    """Create the `shop` tables and the `finance.monthly_revenue` report in a DuckDB connection."""
-    con.execute("CREATE SCHEMA IF NOT EXISTS shop; CREATE SCHEMA IF NOT EXISTS finance;")
-    con.execute("CREATE OR REPLACE TABLE shop.markets (market VARCHAR PRIMARY KEY, currency VARCHAR, "
-                "market_name VARCHAR)")
-    con.execute("CREATE OR REPLACE TABLE shop.customers (customer_id INTEGER PRIMARY KEY, market VARCHAR, "
-                "signed_up_on DATE, is_internal BOOLEAN)")
-    con.execute("CREATE OR REPLACE TABLE shop.orders (order_id INTEGER PRIMARY KEY, customer_id INTEGER, "
-                "market VARCHAR, currency VARCHAR, amount_cents BIGINT, ordered_at TIMESTAMP, status VARCHAR, "
-                "invoiced_on DATE)")
-    con.execute("CREATE OR REPLACE TABLE shop.refunds (refund_id INTEGER PRIMARY KEY, order_id INTEGER, "
-                "amount_cents BIGINT, refunded_on DATE)")
-    con.execute("CREATE OR REPLACE TABLE shop.fx_rates (rate_date DATE, currency VARCHAR, "
-                "usd_rate DECIMAL(10, 4), PRIMARY KEY (rate_date, currency))")
-    con.execute("CREATE OR REPLACE TABLE finance.monthly_revenue (month DATE, market VARCHAR, "
-                "gross_revenue DECIMAL(18, 2), refunds DECIMAL(18, 2), net_revenue DECIMAL(18, 2), "
-                "invoiced_orders INTEGER)")
+# ---------------------------------------------------------------------------------------------
+# Portable schema: one description, DDL and INSERTs for each engine.
 
-    def insert(table: str, rows) -> None:
-        # Bulk load through a temporary CSV: far faster than INSERT ... VALUES for tens of thousands of rows.
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "rows.csv"
+# (schema, table, [(column, logical type, nullable)], primary key)
+TABLES: list[tuple[str, str, list[tuple[str, str, bool]], list[str]]] = [
+    ("shop", "markets", [("market", "text", False), ("currency", "text", False), ("market_name", "text", False)],
+     ["market"]),
+    ("shop", "customers", [("customer_id", "int", False), ("market", "text", False),
+                           ("signed_up_on", "date", False), ("is_internal", "int", False)], ["customer_id"]),
+    ("shop", "orders", [("order_id", "int", False), ("customer_id", "int", False), ("market", "text", False),
+                        ("currency", "text", False), ("amount_cents", "bigint", False),
+                        ("ordered_at", "timestamp", False), ("status", "text", False),
+                        ("invoiced_on", "date", True)], ["order_id"]),
+    ("shop", "refunds", [("refund_id", "int", False), ("order_id", "int", False), ("amount_cents", "bigint", False),
+                         ("refunded_on", "date", False)], ["refund_id"]),
+    ("shop", "fx_rates", [("rate_date", "date", False), ("currency", "text", False), ("usd_rate_e4", "bigint", False)],
+     ["rate_date", "currency"]),
+    ("shop", "calendar", [("day", "date", False)], ["day"]),
+    ("finance", "monthly_revenue", [("month", "date", False), ("market", "text", False),
+                                    ("gross_revenue", "money", False), ("refunds", "money", False),
+                                    ("net_revenue", "money", False), ("invoiced_orders", "int", False)],
+     ["month", "market"]),
+]
+
+_TYPES = {  # logical type -> engine type
+    "duckdb": {"text": "VARCHAR", "int": "INTEGER", "bigint": "BIGINT", "date": "DATE",
+               "timestamp": "TIMESTAMP", "money": "DECIMAL(18, 2)"},
+    "postgres": {"text": "VARCHAR(64)", "int": "INTEGER", "bigint": "BIGINT", "date": "DATE",
+                 "timestamp": "TIMESTAMP", "money": "NUMERIC(18, 2)"},
+    "mysql": {"text": "VARCHAR(64)", "int": "INT", "bigint": "BIGINT", "date": "DATE",
+              "timestamp": "DATETIME", "money": "DECIMAL(18, 2)"},
+    "tsql": {"text": "VARCHAR(64)", "int": "INT", "bigint": "BIGINT", "date": "DATE",
+             "timestamp": "DATETIME2", "money": "DECIMAL(18, 2)"},
+    "sqlite": {"text": "TEXT", "int": "INTEGER", "bigint": "INTEGER", "date": "TEXT",
+               "timestamp": "TEXT", "money": "NUMERIC"},
+    "clickhouse": {"text": "String", "int": "Int32", "bigint": "Int64", "date": "Date",
+                   "timestamp": "DateTime", "money": "Decimal(18, 2)"},
+    "trino": {"text": "VARCHAR", "int": "INTEGER", "bigint": "BIGINT", "date": "DATE",
+              "timestamp": "TIMESTAMP(0)", "money": "DECIMAL(18, 2)"},
+    "oracle": {"text": "VARCHAR2(64)", "int": "NUMBER(10)", "bigint": "NUMBER(19)", "date": "DATE",
+               "timestamp": "TIMESTAMP(0)", "money": "NUMBER(18, 2)"},
+}
+ENGINES = tuple(_TYPES)
+
+
+def table_rows(ds: Dataset) -> dict[str, list[tuple]]:
+    """Rows of every table in TABLES, keyed by schema.table."""
+    rep = finance_report(ds)
+    days, d = [], CALENDAR_START
+    while d <= CALENDAR_END:
+        days.append((d,))
+        d += timedelta(days=1)
+    return {
+        "shop.markets": list(MARKETS),
+        "shop.customers": [(c.customer_id, c.market, c.signed_up_on, c.is_internal) for c in ds.customers],
+        "shop.orders": [(o.order_id, o.customer_id, o.market, o.currency, o.amount_cents, o.ordered_at,
+                         o.status, o.invoiced_on) for o in ds.orders],
+        "shop.refunds": [(r.refund_id, r.order_id, r.amount_cents, r.refunded_on) for r in ds.refunds],
+        "shop.fx_rates": [(day, cur, rate) for (day, cur), rate in sorted(ds.rates.items())],
+        "shop.calendar": days,
+        "finance.monthly_revenue": [(k[0], k[1], *(v[c] for c in REPORT_COLUMNS)) for k, v in sorted(rep.items())],
+    }
+
+
+def ddl(engine: str) -> list[str]:
+    """CREATE statements for every table (schemas excluded: creating them differs too much)."""
+    types = _TYPES[engine]
+    out = []
+    for schema, table, cols, pk in TABLES:
+        defs = []
+        for name, logical, nullable in cols:
+            t = types[logical]
+            if engine == "clickhouse" and nullable:
+                defs.append(f"{name} Nullable({t})")
+            else:
+                defs.append(f"{name} {t}" + ("" if nullable else " NOT NULL"))
+        if engine == "clickhouse":
+            out.append(f"CREATE TABLE {schema}.{table} ({', '.join(defs)}) ENGINE = MergeTree "
+                       f"ORDER BY ({', '.join(pk)})")
+        elif engine == "trino":  # the memory connector has no constraints
+            out.append(f"CREATE TABLE {schema}.{table} ({', '.join(d.replace(' NOT NULL', '') for d in defs)})")
+        else:
+            out.append(f"CREATE TABLE {schema}.{table} ({', '.join(defs)}, PRIMARY KEY ({', '.join(pk)}))")
+    return out
+
+
+def _literal(engine: str, logical: str, v) -> str:
+    if v is None:
+        return "NULL"
+    if logical in ("int", "bigint", "money"):
+        return str(v)
+    if logical == "date":
+        return f"DATE '{v:%Y-%m-%d}'" if engine in ("trino", "oracle") else f"'{v:%Y-%m-%d}'"
+    if logical == "timestamp":
+        if engine in ("trino", "oracle"):
+            return f"TIMESTAMP '{v:%Y-%m-%d %H:%M:%S}'"
+        return f"'{v:%Y-%m-%d %H:%M:%S}'"
+    return "'" + str(v).replace("'", "''") + "'"
+
+
+def insert_statements(engine: str, ds: Dataset, batch: int = 500) -> list[str]:
+    """Multi-row INSERTs for every table, at most `batch` rows each (SQL Server allows 1,000)."""
+    rows = table_rows(ds)
+    out = []
+    for schema, table, cols, _pk in TABLES:
+        data = rows[f"{schema}.{table}"]
+        for i in range(0, len(data), batch):
+            values = ",".join("(" + ",".join(_literal(engine, c[1], v) for c, v in zip(cols, r, strict=True)) + ")"
+                              for r in data[i:i + batch])
+            out.append(f"INSERT INTO {schema}.{table} VALUES {values}")
+    return out
+
+
+def load_duckdb(con, ds: Dataset) -> None:
+    """Create the tables in a DuckDB connection; bulk-loaded through temporary CSV files."""
+    con.execute("CREATE SCHEMA IF NOT EXISTS shop; CREATE SCHEMA IF NOT EXISTS finance;")
+    for stmt in ddl("duckdb"):
+        con.execute(stmt.replace("CREATE TABLE", "CREATE OR REPLACE TABLE", 1))
+    rows = table_rows(ds)
+    with tempfile.TemporaryDirectory() as tmp:
+        for schema, table, _cols, _pk in TABLES:
+            path = Path(tmp) / f"{schema}_{table}.csv"
             with path.open("w", newline="", encoding="utf-8") as f:
                 w = csv.writer(f)
-                for r in rows:
-                    w.writerow(["" if v is None else (str(v).lower() if isinstance(v, bool) else v) for v in r])
-            con.execute(f"COPY {table} FROM '{path.as_posix()}' (HEADER false)")
-
-    insert("shop.markets", MARKETS)
-    insert("shop.customers", [(c.customer_id, c.market, c.signed_up_on, c.is_internal) for c in ds.customers])
-    insert("shop.orders", [(o.order_id, o.customer_id, o.market, o.currency, o.amount_cents, o.ordered_at,
-                            o.status, o.invoiced_on) for o in ds.orders])
-    insert("shop.refunds", [(r.refund_id, r.order_id, r.amount_cents, r.refunded_on) for r in ds.refunds])
-    insert("shop.fx_rates", [(d, cur, rate) for (d, cur), rate in sorted(ds.rates.items())])
-    insert("finance.monthly_revenue", [(k[0], k[1], *(v[c] for c in REPORT_COLUMNS))
-                                       for k, v in sorted(finance_report(ds).items())])
+                for r in rows[f"{schema}.{table}"]:
+                    w.writerow(["" if v is None else v for v in r])
+            con.execute(f"COPY {schema}.{table} FROM '{path.as_posix()}' (HEADER false)")

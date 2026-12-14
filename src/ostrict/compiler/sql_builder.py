@@ -29,6 +29,7 @@ from ..models.errors import (
     CompilerError,
 )
 from ..models.query import FILTER_OPS, CompiledQuery, Filter, SemanticQueryRequest
+from .grains import grain_trunc, render_grains, time_value
 from .guardrails import (
     CompileConfig,
     partition_predicates,
@@ -55,6 +56,7 @@ def _render(view: SemanticView, tree: exp.Expression, dialect: str) -> str:
     tables and columns exactly as the catalog spells them (see ``exact_names``)."""
     if view.dialect == "postgres":
         tree = exact_names(tree)
+    tree = render_grains(tree, dialect or view.dialect)
     return tree.sql(dialect=dialect or None, pretty=True)
 
 
@@ -100,13 +102,17 @@ def resolve_expr(
 def _dim_expr(view: SemanticView, dim: Dimension, grain: str | None) -> tuple[exp.Expression, set[str]]:
     tree, tables = resolve_expr(view, dim.expr, dim.table)
     if grain:
-        cls = exp.DateTrunc if dim.time_type == "date" else exp.TimestampTrunc
-        tree = cls(this=tree, unit=exp.var(grain.upper()))
+        tree = grain_trunc(tree, grain, timestamp=dim.time_type == "timestamp")
     return tree, tables
 
 
-def _condition(tree: exp.Expression, flt: Filter) -> exp.Expression:
+def _condition(tree: exp.Expression, flt: Filter, dim: Dimension | None = None) -> exp.Expression:
     op, v = flt.op.lower(), flt.value
+    if dim is not None and dim.is_time:
+        def conv(x):
+            return time_value(x, timestamp=dim.time_type == "timestamp")
+    else:
+        conv = exp.convert
     if op not in FILTER_OPS:
         raise CompilerError(
             ERR_INVALID_FILTER, f"filter on '{flt.field}': unknown op '{flt.op}'", hint=f"use one of {FILTER_OPS}"
@@ -114,16 +120,16 @@ def _condition(tree: exp.Expression, flt: Filter) -> exp.Expression:
     if op in _OPS:
         if v is None:
             raise CompilerError(ERR_INVALID_FILTER, f"filter on '{flt.field}' with '{op}' needs a value (use 'is null')")
-        return _OPS[op](this=tree, expression=exp.convert(v))
+        return _OPS[op](this=tree, expression=conv(v))
     if op in ("in", "not in"):
         if not isinstance(v, (list, tuple)) or not v:
             raise CompilerError(ERR_INVALID_FILTER, f"filter on '{flt.field}' with '{op}' needs a non-empty list")
-        cond: exp.Expression = exp.In(this=tree, expressions=[exp.convert(x) for x in v])
+        cond: exp.Expression = exp.In(this=tree, expressions=[conv(x) for x in v])
         return exp.Not(this=cond) if op == "not in" else cond
     if op == "between":
         if not isinstance(v, (list, tuple)) or len(v) != 2:
             raise CompilerError(ERR_INVALID_FILTER, f"filter on '{flt.field}' with 'between' needs [low, high]")
-        return exp.Between(this=tree, low=exp.convert(v[0]), high=exp.convert(v[1]))
+        return exp.Between(this=tree, low=conv(v[0]), high=conv(v[1]))
     if op in ("like", "not like"):
         cond = exp.Like(this=tree, expression=exp.convert(str(v)))
         return exp.Not(this=cond) if op == "not like" else cond
@@ -238,7 +244,7 @@ def _aggregate(view, graph, home, metrics, dims, dim_filters, config):
         tree, used = _dim_expr(view, dim, grain)
         _guard_reach(view, graph, home, used, f"filter on '{dim.name}'", metrics)
         tables |= used
-        conditions.append(_condition(tree, flt))
+        conditions.append(_condition(tree, flt, dim))
 
     # always-on table filters apply to every involved table (and may pull in ancestors),
     # so a metric's population never depends on which dimensions were requested
@@ -416,7 +422,7 @@ def build_dimension_values_query(
         ftree, used = _dim_expr(view, d, g)
         _guard_reach(view, graph, home, used, f"filter on '{d.name}'", [])
         tables |= used
-        conditions.append(_condition(ftree, flt))
+        conditions.append(_condition(ftree, flt, d))
     conditions += _expand_table_filters(view, graph, home, tables, [])
     if search:
         # literal, case-insensitive substring match: no LIKE, so '%' and '_' in the search

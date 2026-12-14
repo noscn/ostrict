@@ -2,18 +2,74 @@
 
 [![CI](https://github.com/noscn/ostrict/actions/workflows/ci.yml/badge.svg)](https://github.com/noscn/ostrict/actions/workflows/ci.yml)
 
-**A strict CI linter for semantic views, and a deterministic, FinOps-safe
-semantic compiler + MCP server for AI data agents.**
+**Give AI agents your metric definitions as a tool, not as a guess.** ostrict is a
+semantic layer that turns agreed business definitions into tested, deterministic SQL,
+and serves them to agents over MCP.
 
-*Ostrict* = **O**SI + **strict**. Unlike the myth, Ostrict never buries its
-head in the sand when AI hallucinates SQL.
+An AI agent is good at understanding a question, choosing what to look up, and explaining
+the answer. It should not decide on its own what "revenue in March" means. That is a
+company decision: which date counts, which exchange rate, gross or net of refunds, which
+accounts are excluded. It cannot be read from the schema, and a smarter model still has
+to guess it. A guess can also differ between two runs of the same question.
 
-Most data warehouses have no native, strictly-enforced semantic views. When
+The principle behind ostrict: **whatever must come out the same every time belongs in a
+tool that can be reviewed, tested and replayed, and the agent calls that tool.**
+
+- **Write each definition once**, in a semantic view (YAML, or `CREATE SEMANTIC VIEW` DDL).
+- **Check it in CI** with `ostrict lint`: keys, a single join path between tables, no double
+  counting, sensitive columns.
+- **Compile requests, not prompts.** A request names metrics, dimensions and filters; the
+  compiler turns it into one SQL statement. The same request gives the same SQL, byte for byte.
+- **Let agents call it over MCP.** They pick metrics and filters and never write SQL. A request
+  that would double count is refused, with a hint, instead of answered with a wrong number.
+
+See it on made-up data in about a minute: `pip install "ostrict[duckdb]"`, then `ostrict demo`
+([what the demo shows](#demo-four-revenue-reporting-traps-in-a-made-up-online-shop)).
+
+**What ostrict does not do:** it does not find your definitions for you. Someone still has
+to agree what each number means. ostrict makes sure that, once agreed, every answer uses it.
+
+## Why ostrict, and when you don't need it
+
+Semantic layers are not new, and several good ones exist. Pick by where your data and your
+definitions already live:
+
+- **Your data stays in Snowflake or Databricks.** Snowflake semantic views and Databricks
+  metric views keep definitions as native objects next to the data, and the platforms' own
+  agents use them. Start there. Neither one reads the other platform's data.
+- **Your metrics already live in dbt.** MetricFlow, the engine behind the dbt Semantic Layer,
+  has been Apache 2.0 since October 2025 and compiles to many SQL dialects; the hosted
+  Semantic Layer APIs need a paid dbt plan. If your definitions are in dbt, keep them there.
+- **You want a full semantic-layer server**, with caching, access control and SQL, REST and
+  GraphQL APIs: Cube Core (Apache 2.0) is the established open-source option, and it has an
+  MCP interface.
+
+ostrict is for the cases in between:
+
+- **Postgres, MySQL, SQL Server and other databases, or more than one of them.** One view
+  compiles unchanged for eleven engines. Nine of them run the same check in CI on a live engine,
+  with the same data and the same expected numbers ([Engines](#engines)), so the definition
+  does not depend on which database answers.
+- **Definitions checked like code.** The linter runs in CI and blocks a view with errors,
+  the same way tests block a bad commit.
+- **Refusals instead of plausible wrong numbers.** Fan-out joins and denied columns are
+  refused at compile time. On BigQuery and Snowflake, a query over the byte budget is
+  refused before it runs; on Postgres a statement timeout stops it.
+- **Nothing to deploy beyond a Python package.** The MCP server is a single process. There is
+  no service to run, and no data is copied or materialized.
+- **No lock-in.** Views export to and import from the OSI format (Open Semantic Interchange,
+  now Apache Ossie), and `ostrict scaffold --from-dbt` drafts a view from a dbt project.
+
+**Status:** young, with one maintainer. See [Engines](#engines) for what is tested where.
+
+## How it works
+
+Many warehouses still have no native, strictly enforced semantic views. When
 text-to-SQL agents query them through loose YAML or flexible graph layers,
 the failure modes are always the same: non-deterministic SQL, fan-out double
 counting, ambiguous join paths, raw-row dumps, and runaway scan costs.
 
-This project makes the semantic model a **blueprint, never a materialization**:
+*Ostrict* = **O**SI + **strict**. The semantic model is a **blueprint, never a materialization**:
 
 ```
 .sql DDL / .yaml spec ──parse──▶ canonical AST (Pydantic v2)
@@ -33,8 +89,8 @@ This project makes the semantic model a **blueprint, never a materialization**:
   own subquery (the only placement BigQuery honors on joined tables), `LIMIT`
   is injected and capped, and on BigQuery and Snowflake a dry-run byte ceiling
   refuses runaway scans (Postgres gets a statement timeout instead).
-  One view file compiles unchanged for BigQuery, Snowflake, Postgres or
-  DuckDB, and exchanges via OSI — no lock-in to outgrow.
+  One view file compiles unchanged for every [supported engine](#engines),
+  and exchanges via OSI — no lock-in to outgrow.
 - **Scaffolding & studio.** `ostrict scaffold` drafts a view from dbt
   metadata or a live schema, with a TODO list of what it could not decide; `ostrict ui` is a local, strictly read-only
   join-DAG with every finding pinned to the node or edge it concerns;
@@ -154,6 +210,59 @@ read-only transaction, so the connector refuses anything but a single `SELECT`
 (and you should still give it a read-only role). `max_bytes` is checked against
 `EXPLAIN USING JSON` before the query runs, and `statement_timeout_ms` becomes
 the session's `STATEMENT_TIMEOUT_IN_SECONDS`.
+
+## Engines
+
+A view is written once, in one SQL dialect (`dialect:`), and compiled for whichever engine the
+connector points at. The compiler builds a syntax tree and prints it for the target engine
+with [sqlglot](https://github.com/tobymao/sqlglot); engine differences that sqlglot leaves to
+the engine are written out explicitly. Time grains, for example, mean the same everywhere: a
+week starts on Monday (ISO) on every engine, including BigQuery, SQL Server and MySQL, whose
+defaults differ.
+
+Printing SQL for an engine proves nothing about the numbers, so each engine below is checked
+the same way. CI starts a real server, loads the [demo](#demo-four-revenue-reporting-traps-in-a-made-up-online-shop)
+shop into it, compiles the demo view for that engine, and compares every result (144 report
+cells, plus invoice counts by day, week, month, quarter and year) with a report computed
+independently in Python. An engine is listed as tested only while that job passes.
+
+| Engine | Connector `type` | Install extra | How it is tested |
+|---|---|---|---|
+| DuckDB | `duckdb` | `duckdb` | live, every CI run |
+| SQLite | `sqlite` | (built in) | live, every CI run |
+| Postgres | `postgres` | `postgres` | live server in CI (Postgres 16) |
+| MySQL | `mysql` | `mysql` | live server in CI (MySQL 8.4) |
+| MariaDB | `mariadb` | `mysql` | live server in CI (MariaDB 11.4) |
+| SQL Server | `sqlserver` | `sqlserver` | live server in CI (SQL Server 2019) |
+| ClickHouse | `clickhouse` | `clickhouse` | live server in CI (ClickHouse 24.8) |
+| Trino | `trino` | `trino` | live server in CI (memory catalog) |
+| Oracle | `oracle` | `oracle` | live server in CI (Oracle Database 23ai Free) |
+| BigQuery | `bigquery` | `bigquery` | used on a real project; in CI, compile tests only |
+| Snowflake | `snowflake` | `snowflake` | simulated connection only (experimental) |
+
+Engines that sqlglot can print but that have no connector or test here (Redshift, Databricks
+and others) are not supported: the SQL may run, but nothing checks that its numbers are right.
+
+Every connector reads only, with a per-statement timeout, and refuses a password in the config
+file. Where the engine has a read-only transaction (Postgres, MySQL, MariaDB, Oracle) each
+statement runs in one; ClickHouse queries run with `readonly = 2`; SQL Server, Trino and
+Snowflake have no such switch, so their connectors refuse anything but a single `SELECT`. Give
+the database account read-only rights as well. Passwords come from an environment variable
+named in the config:
+
+```yaml
+connector:
+  type: mysql            # or mariadb, sqlserver, clickhouse, trino, oracle
+  host: db.internal      # sqlserver: server; oracle: dsn: host:1521/service
+  port: 3306
+  user: ostrict_reader
+  database: shop
+  password_env: OSTRICT_DB_PASSWORD
+  statement_timeout_ms: 30000
+```
+
+SQLite opens files read-only: `{type: sqlite, database: app.db, schemas: {shop: shop.db}}`
+attaches each schema a view names as its own file.
 
 ## Writing a semantic view
 
@@ -298,7 +407,7 @@ src/ostrict/
 ├── ui/            # local read-only visual studio (join DAG + linter overlay)
 ├── linter/        # SV-R1..R10 engine: structure / logic / governance rules
 ├── compiler/      # join-graph resolver, FinOps guardrails, sqlglot SQL builder
-├── connectors/    # DuckDB, BigQuery (byte cap), Postgres (read-only + timeout), Snowflake (experimental), protocol
+├── connectors/    # one read-only connector per engine (see Engines), plus the protocol
 ├── plugins/       # open-core lifecycle hooks
 ├── eval/          # Golden Questions runner (deterministic, no LLM)
 └── mcp_server/    # the five MCP tools over stdio

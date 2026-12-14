@@ -24,6 +24,7 @@ from ..models.errors import (
     CompilerError,
 )
 from ..models.query import Filter
+from .grains import time_value
 
 # upper-bound slack per grain: pruning windows must be a superset of the data asked for
 _GRAIN_DAYS = {"hour": 1, "day": 1, "week": 7, "month": 31, "quarter": 92, "year": 366}
@@ -158,7 +159,7 @@ def partition_predicates(
     col = exp.column(p.column, table=table.name)
     out: list[exp.Expression] = []
     for v in lowers:
-        out.append(exp.GTE(this=col.copy(), expression=exp.convert(_shift(v, -p.lookback_days))))
+        out.append(exp.GTE(this=col.copy(), expression=time_value(_shift(v, -p.lookback_days))))
     for v in uppers:
-        out.append(exp.LTE(this=col.copy(), expression=exp.convert(_shift(v, p.lookahead_days))))
+        out.append(exp.LTE(this=col.copy(), expression=time_value(_shift(v, p.lookahead_days))))
     return out
