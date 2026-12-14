@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import fnmatch
+import re
 from collections import Counter
 
+import sqlglot
 from sqlglot import exp
+from sqlglot.errors import SqlglotError
+from sqlglot.optimizer.scope import Scope, build_scope
 
 from ..models.ast import SemanticView
 from ..models.errors import (
@@ -213,21 +217,137 @@ def r5_ratio_composition(view, graph, cfg):
     return out
 
 
+_SELECT_SOURCE = re.compile(r"^\s*(select|with)\b", re.I)
+
+
+def _value_columns(node: exp.Expression) -> list[exp.Column]:
+    """Columns whose value can reach the output of `node`. A column used only to decide
+    something (a CASE condition, a comparison, a CASE operand matched against literals)
+    is not emitted, so a band derived from a denied column does not expose it."""
+    if isinstance(node, exp.Column):
+        return [node]
+    if isinstance(node, exp.Predicate):
+        return []
+    if isinstance(node, exp.If):
+        return _value_columns(node.args["true"]) if node.args.get("true") else []
+    if isinstance(node, exp.Case):
+        parts = [*node.args.get("ifs", []), node.args.get("default")]
+        return [c for p in parts if p is not None for c in _value_columns(p)]
+    return [c for child in node.iter_expressions() for c in _value_columns(child)]
+
+
+def _output_lineage(scope: Scope, name: str, seen: set) -> set[str]:
+    """Base-table columns whose values flow into output column `name` of `scope`."""
+    key = (id(scope), name)
+    if key in seen:
+        return set()
+    seen.add(key)
+    if isinstance(scope.expression, exp.SetOperation):
+        # output names come from the leftmost branch; the other branches line up by position
+        first = scope.expression
+        while isinstance(first, exp.SetOperation):
+            first = first.this
+        names = [p.alias_or_name.lower() for p in first.selects]
+        if name not in names:
+            return {c for b in scope.set_operation_scopes for c in _output_lineage(b, name, seen)}
+        return {c for b in scope.set_operation_scopes for c in _lineage_at(b, names.index(name), seen)}
+    if not isinstance(scope.expression, exp.Select):  # e.g. LATERAL: its SELECT is a child scope
+        inner = [s for s in scope.sources.values() if isinstance(s, Scope)]
+        return {c for s in inner for c in _output_lineage(s, name, seen)}
+    out: set[str] = set()
+    star = False
+    for p in scope.expression.selects:
+        if isinstance(p, exp.Star) or (isinstance(p, exp.Column) and isinstance(p.this, exp.Star)):
+            star = True
+        elif p.alias_or_name.lower() == name:
+            for col in _value_columns(p.unalias()):
+                out |= _column_lineage(scope, col, seen)
+    if star and not out:
+        out |= _column_lineage(scope, exp.column(name), seen)
+    return out
+
+
+def _lineage_at(scope: Scope, index: int, seen: set) -> set[str]:
+    """Base columns behind the `index`-th output column of one set-operation branch."""
+    if isinstance(scope.expression, exp.SetOperation):
+        return {c for b in scope.set_operation_scopes for c in _lineage_at(b, index, seen)}
+    selects = scope.expression.selects if isinstance(scope.expression, exp.Select) else []
+    if index >= len(selects) or isinstance(selects[index], exp.Star):
+        return set()
+    return {c for col in _value_columns(selects[index].unalias()) for c in _column_lineage(scope, col, seen)}
+
+
+def _column_lineage(scope: Scope, col: exp.Column, seen: set) -> set[str]:
+    name = col.name.lower()
+    if col.table and col.table in scope.sources:
+        sources = [scope.sources[col.table]]
+    else:
+        sources = list(scope.sources.values())
+    if not sources:
+        return {name}
+    out: set[str] = set()
+    for src in sources:
+        out |= _output_lineage(src, name, seen) if isinstance(src, Scope) else {name}
+    return out
+
+
+def _source_lineage(view, table: str) -> dict[str, set[str]] | None:
+    """For a SELECT source: output column -> base columns it carries. None for a plain table."""
+    src = view.tables[table].source if table in view.tables else ""
+    if not _SELECT_SOURCE.match(src):
+        return None
+    try:
+        root = build_scope(sqlglot.parse_one(src, read=view.dialect or None))
+    except SqlglotError:
+        return None
+    if root is None:
+        return None
+    cache: dict[str, set[str]] = {}
+
+    class _Lookup(dict):
+        def __missing__(self, name):
+            cache[name] = _output_lineage(root, name, set())
+            return cache[name]
+
+    return _Lookup()
+
+
 def r6_security_plumbing(view, graph, cfg):
-    """SV-R6.2: access-control plumbing never ships as a dimension."""
+    """SV-R6.2: access-control plumbing never ships as a dimension, not even renamed
+    inside a SELECT source: denied columns are traced through the source's aliases,
+    subqueries, CTEs and LATERAL joins to the base columns they come from."""
     out = []
+    allowed = {x.lower() for x in cfg.security_allowlist}
+    lineages: dict[str, dict | None] = {}
+
+    def denied(n: str) -> bool:
+        return n not in allowed and any(fnmatch.fnmatch(n, pat) for pat in cfg.security_deny)
+
     for d in (*view.dimensions, *view.facts):
-        names = {d.name.lower()} | {c.name.lower() for c in view.parse_expr(d.expr).find_all(exp.Column)}
-        for n in sorted(names):
-            if n in (x.lower() for x in cfg.security_allowlist):
-                continue
-            if any(fnmatch.fnmatch(n, pat) for pat in cfg.security_deny):
-                out.append(
-                    _f("SV-R6.2", ERR_SECURITY_PLUMBING_EXPOSED, E,
-                       f"'{n}' matches the security deny-list; enforce access in the warehouse or a "
-                       "before_compile plugin, or allow-list it explicitly", f"dimension {d.name}")
-                )
-                break
+        tree = view.parse_expr(d.expr)
+        names = {d.name.lower()} | {c.name.lower() for c in tree.find_all(exp.Column)}
+        hit = next((n for n in sorted(names) if denied(n)), None)
+        if hit:
+            out.append(
+                _f("SV-R6.2", ERR_SECURITY_PLUMBING_EXPOSED, E,
+                   f"'{hit}' matches the security deny-list; enforce access in the warehouse or a "
+                   "before_compile plugin, or allow-list it explicitly", f"dimension {d.name}")
+            )
+            continue
+        if d.table not in lineages:
+            lineages[d.table] = _source_lineage(view, d.table)
+        lineage = lineages[d.table]
+        if lineage is None:
+            continue
+        carried = {b for c in _value_columns(tree) for b in lineage[c.name.lower()]}
+        hit = next((n for n in sorted(carried) if denied(n)), None)
+        if hit:
+            out.append(
+                _f("SV-R6.2", ERR_SECURITY_PLUMBING_EXPOSED, E,
+                   f"'{d.name}' carries source column '{hit}', which matches the security deny-list "
+                   f"(through table {d.table}'s SELECT); expose a derived band instead, or allow-list it",
+                   f"dimension {d.name}")
+            )
     return out
 
 

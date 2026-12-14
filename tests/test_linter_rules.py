@@ -285,3 +285,48 @@ def test_r2_primary_date_exemption_for_dimension_tables():
     assert "ERR_MISSING_PRIMARY_DATE" in errors_of(raw)
     cfg = LintConfig(no_primary_date_tables=("config",))
     assert "ERR_MISSING_PRIMARY_DATE" not in errors_of(raw, cfg)
+
+
+def _with_select_source(select, expr="dob"):
+    raw = V()
+    raw["tables"]["customers"]["source"] = select
+    raw["dimensions"].append(
+        {"table": "customers", "name": "dob", "expr": expr,
+         "comment": "Derived from the customer's birth date column."}
+    )
+    return raw
+
+
+@pytest.mark.parametrize(
+    "select",
+    [
+        "SELECT id, signup_date, region, birthday AS dob FROM s.customers",
+        "SELECT id, signup_date, region, CAST(TRIM(c.birthday) AS DATE) AS dob FROM s.customers AS c",
+        "SELECT * FROM (SELECT id, signup_date, region, birthday AS dob FROM s.customers) AS x",
+        "WITH c AS (SELECT id, signup_date, region, birthday FROM s.customers) "
+        "SELECT id, signup_date, region, birthday AS dob FROM c",
+        "SELECT c.id, c.signup_date, c.region, b.v AS dob FROM s.customers AS c "
+        "CROSS JOIN LATERAL (SELECT c.birthday AS v) AS b",
+        "SELECT id, signup_date, region, CASE WHEN region = 'x' THEN birthday END AS dob FROM s.customers",
+    ],
+)
+def test_r6_security_plumbing_sees_through_select_sources(select):
+    cfg = LintConfig(security_deny=("birthday",))
+    assert "ERR_SECURITY_PLUMBING_EXPOSED" in errors_of(_with_select_source(select), cfg)
+
+
+def test_r6_security_plumbing_allows_bands_derived_from_a_denied_column():
+    select = ("SELECT id, signup_date, region, CASE WHEN birthday IS NULL THEN 'unknown' "
+              "WHEN birthday < '1980' THEN 'before 1980' ELSE '1980 or later' END AS dob FROM s.customers")
+    cfg = LintConfig(security_deny=("birthday",))
+    assert "ERR_SECURITY_PLUMBING_EXPOSED" not in errors_of(_with_select_source(select), cfg)
+    allow = LintConfig(security_deny=("birthday",), security_allowlist=("birthday",))
+    raw = _with_select_source("SELECT id, signup_date, region, birthday AS dob FROM s.customers")
+    assert "ERR_SECURITY_PLUMBING_EXPOSED" not in errors_of(raw, allow)
+
+
+def test_r6_security_plumbing_traces_every_union_branch():
+    select = ("SELECT id, signup_date, region, region AS dob FROM s.customers "
+              "UNION ALL SELECT id, signup_date, region, birthday FROM s.customers_archive")
+    cfg = LintConfig(security_deny=("birthday",))
+    assert "ERR_SECURITY_PLUMBING_EXPOSED" in errors_of(_with_select_source(select), cfg)

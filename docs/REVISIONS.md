@@ -384,3 +384,17 @@ column types shaped these fixes:
     request referenced, not for every table the join path passes through.
     They now cover the whole path. Queries that happened to filter on a field
     of the middle table never hit it, which is why it went unseen.
+
+# v0.6.2 — security deny-list sees through SELECT sources
+
+45. **A denied column can no longer be renamed past SV-R6.2.** The rule checked
+    a dimension's name and the columns written in its expression, so a table
+    whose `source:` was a SELECT could expose `"DATEOFBIRTH" AS dob` and pass.
+    The linter now traces every dimension and fact through the source SELECT —
+    aliases, subqueries, `SELECT *`, CTEs, `LATERAL`, and set operations by
+    position — to the base columns its values come from, and refuses any that
+    match the deny-list. A denied column used only to decide (a CASE condition,
+    a comparison, a CASE operand) does not count as exposed, so a band derived
+    from it still lints; its value reaching the output through `CAST`, `TRIM`,
+    arithmetic or a `THEN` branch does. Views that relied on the old gap now
+    fail lint; allow-list the column if exposing it is intended.
