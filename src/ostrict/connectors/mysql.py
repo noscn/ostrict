@@ -31,7 +31,10 @@ class MySQLConnector:
     def execute(self, sql: str, max_rows: int | None = None) -> list[dict[str, Any]]:
         if max_rows is not None and max_rows < 0:
             raise ValueError(f"max_rows must be >= 0, got {max_rows}")
-        self.con.ping(reconnect=True)  # a long-lived MCP server outlives idle timeouts
+        try:
+            self.con.ping()
+        except Exception:  # a long-lived MCP server outlives idle timeouts: open a new connection
+            self.con = self._pymysql.connect(**self._connect_args)
         with self.con.cursor() as cur:
             if self._mariadb:
                 cur.execute(f"SET SESSION max_statement_time = {self.statement_timeout_ms / 1000:.3f}")

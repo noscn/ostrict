@@ -57,10 +57,25 @@ def _render(view: SemanticView, tree: exp.Expression, dialect: str) -> str:
     if view.dialect == "postgres":
         tree = exact_names(tree)
     tree = render_grains(tree, dialect or view.dialect)
+    if (dialect or view.dialect) == "clickhouse":
+        tree = _alias_qualified_columns(tree)
     return tree.sql(dialect=dialect or None, pretty=True)
 
 
 # --------------------------------------------------------------------------- expressions
+
+
+def _alias_qualified_columns(tree: exp.Expression) -> exp.Expression:
+    """ClickHouse names a subquery's `o.market` column "o.market", not "market", so an outer
+    `invoices.market` would not resolve. Give such projections their plain name as an alias."""
+    for sub in tree.find_all(exp.Subquery):
+        inner = sub.this
+        if isinstance(inner, exp.Select):
+            inner.set("expressions", [
+                exp.alias_(e, e.name) if isinstance(e, exp.Column) and e.table else e
+                for e in inner.expressions
+            ])
+    return tree
 
 
 def _replace(root: exp.Expression, node: exp.Expression, new: exp.Expression) -> exp.Expression:

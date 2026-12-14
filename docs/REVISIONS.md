@@ -474,3 +474,8 @@ column types shaped these fixes:
     DuckDB, SQLite, Postgres, MySQL, MariaDB, SQL Server, ClickHouse, Trino
     and Oracle. The demo data is now portable (integer exchange rates, 0/1
     flags, a calendar table); the demo's output is unchanged.
+55. **ClickHouse: columns of a SELECT source keep their plain names.** ClickHouse
+    names a subquery's `o.market` column "o.market", so the outer query's
+    `invoices.market` did not resolve. For ClickHouse the compiler now aliases
+    qualified projections (`o.market AS market`). Found by the conformance
+    check above.

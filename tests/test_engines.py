@@ -236,3 +236,11 @@ def test_compiled_sql_has_no_markers_and_parses_back(dialect):
     sql = cf.compiled_sql(dialect)
     assert "__OSTRICT" not in sql
     assert sqlglot.parse_one(sql, read=dialect) is not None
+
+
+def test_clickhouse_subquery_columns_keep_plain_names():
+    # ClickHouse names a subquery's `o.market` column "o.market"; the outer query asks for
+    # `invoices.market`, so the compiler aliases qualified projections for ClickHouse.
+    sql = cf.compiled_sql("clickhouse")
+    assert "o.market AS market" in sql
+    assert "o.market AS market" not in cf.compiled_sql("postgres")
