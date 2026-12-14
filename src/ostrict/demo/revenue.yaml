@@ -1,0 +1,93 @@
+# Semantic view for the synthetic online shop used by `ostrict demo`.
+# The data is made up (see ostrict/demo/data.py). The view encodes four textbook revenue rules:
+#   * revenue is booked on the invoice date, and cancelled orders are never invoiced;
+#   * foreign currencies are converted at the rate of the day the money moved, rounded down to the cent;
+#   * a refund reduces revenue in the month it was paid;
+#   * orders of internal accounts (staff, QA) are excluded.
+# Invoices and refunds share two conformed dimensions, a calendar and the markets, so one request can
+# combine them by month and market.
+name: revenue_demo
+dialect: duckdb
+comment: Invoiced revenue and refunds, in US dollars, of a made-up online shop selling in three markets.
+ai_sql_generation: >-
+  Route revenue, refund and order-count questions here. Always filter day to a date range; a reporting
+  month is one calendar month of day. All money is in US dollars.
+
+tables:
+  invoices:
+    source: >-
+      SELECT o.order_id, o.market, o.invoiced_on,
+             FLOOR(o.amount_cents * fx.usd_rate) * 0.01 AS amount_usd
+      FROM shop.orders o
+      JOIN shop.customers c ON c.customer_id = o.customer_id
+      JOIN shop.fx_rates fx ON fx.currency = o.currency AND fx.rate_date = o.invoiced_on
+      WHERE o.invoiced_on IS NOT NULL AND NOT c.is_internal
+    primary_key: [order_id]
+    comment: >-
+      One row per invoiced order of an external customer, converted to US dollars at the invoice-date rate.
+      Primary date: invoiced_on. Source: shop.orders, shop.customers and shop.fx_rates.
+  refund_payments:
+    source: >-
+      SELECT r.refund_id, o.market, r.refunded_on,
+             FLOOR(r.amount_cents * fx.usd_rate) * 0.01 AS amount_usd
+      FROM shop.refunds r
+      JOIN shop.orders o ON o.order_id = r.order_id
+      JOIN shop.customers c ON c.customer_id = o.customer_id
+      JOIN shop.fx_rates fx ON fx.currency = o.currency AND fx.rate_date = r.refunded_on
+      WHERE NOT c.is_internal
+    primary_key: [refund_id]
+    comment: >-
+      One row per refund paid to an external customer, converted to US dollars at the refund-date rate.
+      Primary date: refunded_on. Source: shop.refunds, shop.orders, shop.customers and shop.fx_rates.
+  calendar:
+    source: >-
+      SELECT CAST(d AS DATE) AS day FROM range(DATE '2025-01-01', DATE '2028-01-01', INTERVAL 1 DAY) AS t(d)
+    primary_key: [day]
+    comment: 'One row per calendar day, shared by invoices and refunds. Primary date: day. Source: generated.'
+  markets:
+    source: shop.markets
+    primary_key: [market]
+    comment: 'One row per sales market. Source: shop.markets.'
+
+relationships:
+  - name: invoices_calendar
+    from: invoices (invoiced_on)
+    to: calendar (day)
+  - name: invoices_markets
+    from: invoices (market)
+    to: markets (market)
+  - name: refunds_calendar
+    from: refund_payments (refunded_on)
+    to: calendar (day)
+  - name: refunds_markets
+    from: refund_payments (market)
+    to: markets (market)
+
+dimensions:
+  calendar.day:
+    expr: day
+    synonyms: [date]
+    comment: 'Booking day: the invoice date for revenue, the payment date for refunds. Grains: day, week, month, quarter, year.'
+  markets.market:
+    expr: market
+    synonyms: [country]
+    comment: 'Sales market of the order. Values: US, UK, EU.'
+  markets.currency:
+    expr: currency
+    comment: 'Currency the market sells in, before conversion to US dollars. Values: USD, GBP, EUR.'
+
+metrics:
+  invoices.gross_revenue:
+    expr: SUM(amount_usd)
+    synonyms: [revenue, sales]
+    comment: 'Invoiced revenue in US dollars, before refunds. Population: invoiced orders of external customers. Additivity: additive.'
+  invoices.invoiced_orders:
+    expr: COUNT(order_id)
+    synonyms: [orders]
+    comment: 'Number of invoiced orders. Population: invoiced orders of external customers. Additivity: additive.'
+  refund_payments.refunds:
+    expr: SUM(amount_usd)
+    comment: 'Refunds paid in US dollars, in the month they were paid. Population: refunds to external customers. Additivity: additive.'
+  net_revenue:
+    expr: gross_revenue - refunds
+    comment: 'Invoiced revenue minus refunds paid in the same period, in US dollars. Additivity: additive.'
