@@ -1,4 +1,4 @@
-"""Command line: `ostrict lint|compile|eval|export|import|scaffold|ui`."""
+"""Command line: `ostrict lint|compile|eval|export|import|scaffold|ui|demo`."""
 
 from __future__ import annotations
 
@@ -153,6 +153,17 @@ def cmd_ui(args) -> int:
     return 0
 
 
+def cmd_demo(args) -> int:
+    try:
+        import duckdb  # noqa: F401
+    except ImportError:
+        print('The demo runs on DuckDB. Install it with: pip install "ostrict[duckdb]"', file=sys.stderr)
+        return 1
+    from .demo import run
+
+    return 0 if run(show_sql=args.sql, out_dir=args.out) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ostrict")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -229,6 +240,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="write a standalone HTML snapshot (data embedded, opens from disk, "
                          "no [ui] extras needed) and exit instead of serving")
     sp.set_defaults(fn=cmd_ui)
+
+    sp = sub.add_parser("demo", help="run a synthetic revenue demo against its finance report (DuckDB)")
+    sp.add_argument("--sql", action="store_true", help="print the first-draft and compiled SQL")
+    sp.add_argument("--out", default=None, metavar="DIR",
+                    help="also write the DuckDB file, the view and an MCP config to DIR")
+    sp.set_defaults(fn=cmd_demo)
 
     args = p.parse_args(argv)
     try:

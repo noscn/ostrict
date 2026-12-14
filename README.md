@@ -64,11 +64,52 @@ hint: query that dimension with metrics based on its own table, or drop it
 pip install "ostrict[mcp,duckdb]"    # zero-cloud local demo; add [bigquery], [postgres] or [snowflake] (experimental) for warehouses, [ui] for the studio
 ```
 
+### Demo: four revenue-reporting traps in a made-up online shop
+
+```bash
+pip install "ostrict[duckdb]"
+ostrict demo
+```
+
+The demo generates a small online shop in an in-memory DuckDB. Everything in it is made up and
+built from a fixed seed: 2,000 customers, about 14,400 orders and 1,100 refunds, in three markets and
+three currencies. It also generates the shop's monthly finance report in US dollars,
+`finance.monthly_revenue`. Then it answers the report's four columns two ways: with a first-draft
+SQL query for each column, and with the bundled semantic view (`src/ostrict/demo/revenue.yaml`)
+compiled by ostrict.
+
+```
+column              report total   first-draft SQL              ostrict view
+gross_revenue       2,749,876.21     2,809,706.43   0/36 ok       2,749,876.21  36/36 ok
+refunds               167,153.15       166,008.01  12/36 ok         167,153.15  36/36 ok
+net_revenue         2,582,723.06     2,565,473.37   0/36 ok       2,582,723.06  36/36 ok
+invoiced_orders           12,605           13,380   0/36 ok             12,605  36/36 ok
+```
+
+Each first draft falls into one common revenue-reporting trap:
+
+- **Order date vs invoice date.** Revenue is booked when the order is invoiced, and orders placed late in
+  a month are often invoiced in the next one.
+- **Which day's exchange rate.** Money is converted at the rate of the day it moved, not at the latest rate.
+  The 12 matching refund cells are the US market, where dollars need no conversion.
+- **Refund month.** A refund reduces revenue in the month it was paid, not in the month of its invoice.
+- **Internal accounts.** Orders from staff and QA accounts are excluded.
+
+**What the demo does and does not show.** The report's rules were written together with the data,
+so the view matches the report by construction. The demo shows the kind of rules a semantic view
+has to encode, and that ostrict compiles them into the same SQL every time. It does not show that
+ostrict finds those rules for you. As with any semantic layer, someone still has to learn them from
+the business. The first drafts were written for this demo to illustrate the traps; they are not
+output measured from any AI model.
+
+`ostrict demo --sql` prints every query. `ostrict demo --out DIR` writes the DuckDB file, the view
+and an MCP config, so you can ask an agent the same questions.
+
 Or from source, with the full test suite:
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e '.[dev,mcp]'
-.venv/bin/python -m pytest                                  # 93 tests
+.venv/bin/python -m pytest
 .venv/bin/ostrict lint tests/fixtures/ecommerce.sql
 .venv/bin/ostrict eval tests/fixtures/golden_questions.yaml
 .venv/bin/ostrict compile tests/fixtures/ecommerce.yaml \

@@ -433,3 +433,16 @@ column types shaped these fixes:
     generic schema and table names (`APP`, `APP_RUN`, `APP_PERIOD`,
     `APP_CUSTOMER`). No behaviour change; 0.6.0–0.6.3 are superseded by this
     release.
+
+# v0.7.0 — `ostrict demo`
+
+50. **A demo that runs with one command.** `ostrict demo` (needs the `duckdb`
+    extra) generates a made-up online shop from a fixed seed, with a monthly
+    finance report in US dollars, and answers the report's four columns twice:
+    with first-draft SQL and with the bundled view `ostrict/demo/revenue.yaml`.
+    The data carries four common revenue-reporting traps (invoice date,
+    exchange-rate date, refund month, internal accounts). The report's rules
+    were written with the data, so the view matches by construction; the demo
+    shows the rules a view must encode, not that ostrict finds them. `--sql`
+    prints every query; `--out DIR` writes the DuckDB file, the view and an
+    MCP config.
