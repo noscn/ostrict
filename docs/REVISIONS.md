@@ -446,3 +446,36 @@ column types shaped these fixes:
     shows the rules a view must encode, not that ostrict finds them. `--sql`
     prints every query; `--out DIR` writes the DuckDB file, the view and an
     MCP config.
+
+# v0.8.0 — one view, many engines, each one checked
+
+51. **New connectors: SQLite, MySQL, MariaDB, SQL Server, ClickHouse, Trino and
+    Oracle.** Each reads only and has a per-statement timeout: read-only
+    transactions on MySQL, MariaDB and Oracle, `readonly = 2` and
+    `join_use_nulls = 1` on ClickHouse, read-only files on SQLite, and a
+    single-`SELECT` check on SQL Server and Trino (shared with Snowflake).
+    Passwords come from `password_env`; a password in the config is refused.
+52. **Time grains mean the same thing on every engine.** A grain is now
+    written out per engine instead of left to a generic `DATE_TRUNC`. Weeks
+    start on Monday (ISO) everywhere. **Behaviour change on BigQuery:** the
+    week grain used `DATE_TRUNC(…, WEEK)`, which starts on Sunday; it now uses
+    `ISOWEEK`. SQL Server works from 2012 (no `DATETRUNC`) and does not depend
+    on `DATEFIRST`; MySQL and SQLite, which have no `DATE_TRUNC`, get their own
+    expressions.
+53. **Date filter values are typed where the engine requires it.** Trino and
+    Oracle compare dates with `CAST('…' AS DATE)` and `TO_DATE('…',
+    'YYYY-MM-DD')`, so neither a type error (Trino) nor the session's
+    `NLS_DATE_FORMAT` (Oracle) decides the result. Other engines keep the
+    plain string, so BigQuery `TIMESTAMP` partition columns still compare.
+54. **An engine is called supported only when its numbers are checked.**
+    `ostrict.demo.conformance` loads the demo shop into an engine, compiles the
+    demo view for it and compares all 144 report cells, and invoice counts at
+    every grain, with the report computed in Python. CI runs it on live
+    DuckDB, SQLite, Postgres, MySQL, MariaDB, SQL Server, ClickHouse, Trino
+    and Oracle. The demo data is now portable (integer exchange rates, 0/1
+    flags, a calendar table); the demo's output is unchanged.
+55. **ClickHouse: columns of a SELECT source keep their plain names.** ClickHouse
+    names a subquery's `o.market` column "o.market", so the outer query's
+    `invoices.market` did not resolve. For ClickHouse the compiler now aliases
+    qualified projections (`o.market AS market`). Found by the conformance
+    check above.

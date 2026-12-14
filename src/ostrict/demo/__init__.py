@@ -29,34 +29,34 @@ LINT = LintConfig(no_primary_date_tables=("markets",))
 FIRST_DRAFTS = {
     "gross_revenue": (
         "SELECT date_trunc('month', o.ordered_at) AS month, o.market,\n"
-        "       SUM(FLOOR(o.amount_cents * fx.usd_rate) * 0.01) AS value\n"
+        "       SUM(FLOOR(o.amount_cents * fx.usd_rate_e4 / 10000.0) * 0.01) AS value\n"
         "FROM shop.orders o\n"
         "JOIN shop.customers c ON c.customer_id = o.customer_id\n"
         "JOIN shop.fx_rates fx ON fx.currency = o.currency AND fx.rate_date = CAST(o.ordered_at AS DATE)\n"
-        "WHERE o.status = 'invoiced' AND NOT c.is_internal\nGROUP BY 1, 2",
+        "WHERE o.status = 'invoiced' AND c.is_internal = 0\nGROUP BY 1, 2",
         "books revenue on the order date; finance books it on the invoice date",
     ),
     "refunds": (
         "SELECT date_trunc('month', r.refunded_on) AS month, o.market,\n"
-        "       SUM(FLOOR(r.amount_cents * fx.usd_rate) * 0.01) AS value\n"
+        "       SUM(FLOOR(r.amount_cents * fx.usd_rate_e4 / 10000.0) * 0.01) AS value\n"
         "FROM shop.refunds r\n"
         "JOIN shop.orders o ON o.order_id = r.order_id\n"
         "JOIN shop.customers c ON c.customer_id = o.customer_id\n"
         "JOIN shop.fx_rates fx ON fx.currency = o.currency\n"
         "                     AND fx.rate_date = (SELECT MAX(rate_date) FROM shop.fx_rates)\n"
-        "WHERE NOT c.is_internal\nGROUP BY 1, 2",
+        "WHERE c.is_internal = 0\nGROUP BY 1, 2",
         "converts at the latest exchange rate, not the rate on the day the refund was paid",
     ),
     "net_revenue": (
         "SELECT date_trunc('month', o.invoiced_on) AS month, o.market,\n"
-        "       SUM(FLOOR(o.amount_cents * fi.usd_rate) * 0.01\n"
-        "           - COALESCE(FLOOR(r.amount_cents * fr.usd_rate) * 0.01, 0)) AS value\n"
+        "       SUM(FLOOR(o.amount_cents * fi.usd_rate_e4 / 10000.0) * 0.01\n"
+        "           - COALESCE(FLOOR(r.amount_cents * fr.usd_rate_e4 / 10000.0) * 0.01, 0)) AS value\n"
         "FROM shop.orders o\n"
         "JOIN shop.customers c ON c.customer_id = o.customer_id\n"
         "JOIN shop.fx_rates fi ON fi.currency = o.currency AND fi.rate_date = o.invoiced_on\n"
         "LEFT JOIN shop.refunds r ON r.order_id = o.order_id\n"
         "LEFT JOIN shop.fx_rates fr ON fr.currency = o.currency AND fr.rate_date = r.refunded_on\n"
-        "WHERE o.invoiced_on IS NOT NULL AND NOT c.is_internal\nGROUP BY 1, 2",
+        "WHERE o.invoiced_on IS NOT NULL AND c.is_internal = 0\nGROUP BY 1, 2",
         "takes each refund off the month of its invoice, not the month it was paid",
     ),
     "invoiced_orders": (
@@ -81,12 +81,24 @@ def view_path() -> Path:
     return Path(str(resources.files(__package__) / "revenue.yaml"))
 
 
+def as_cents(v) -> Decimal:
+    """A money or count value from any engine, as an exact Decimal to the cent.
+
+    Engines without exact decimals (SQLite, ClickHouse with Float64 maths) return floats such as
+    13.320000000000002; rounding to the cent is exact for the magnitudes in this data."""
+    if v is None:
+        return Decimal("0.00")
+    if isinstance(v, float):
+        return Decimal(f"{v:.2f}")
+    return Decimal(v).quantize(Decimal("0.01"))
+
+
 def _cells(rows, month_key: str, value_key: str) -> dict[tuple[date, str], Decimal]:
-    out = {(date(YEAR, m, 1), mk[0]): Decimal(0) for m in range(1, 13) for mk in MARKETS}
+    out = {(date(YEAR, m, 1), mk[0]): Decimal("0.00") for m in range(1, 13) for mk in MARKETS}
     for row in rows:
         k = (date.fromisoformat(str(row[month_key])[:10]), row["market"])
         if k in out:
-            out[k] += Decimal(row[value_key] or 0)
+            out[k] += as_cents(row[value_key])
     return out
 
 
@@ -115,7 +127,7 @@ def run(show_sql: bool = False, out_dir: str | None = None, echo=print) -> bool:
     connector = DuckDBConnector(connection=con)
 
     rep = finance_report(ds)
-    report = {c: {k: Decimal(v[c]) for k, v in rep.items()} for c in COLUMNS}
+    report = {c: {k: as_cents(v[c]) for k, v in rep.items()} for c in COLUMNS}
     drafts = {c: _cells(connector.execute(sql), "month", "value") for c, (sql, _why) in FIRST_DRAFTS.items()}
     compiled = compile_semantic_query(load_view(view_path()), REQUEST, lint_config=LINT)
     rows = connector.execute(compiled.sql)

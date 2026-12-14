@@ -46,3 +46,125 @@ jobs:
           python-version: "3.13"
       - run: pip install -e '.[dev]'
       - run: pytest -q tests/test_postgres.py -rs
+
+  # Engine conformance: load the demo shop, compile the demo view for the engine, and compare all
+  # 144 report cells plus every time grain with the finance report computed in Python.
+  # Throwaway containers: the passwords below protect nothing.
+  engine-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ostrict-ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      OSTRICT_TEST_ENGINE: postgres
+      OSTRICT_TEST_PORT: "5432"
+      OSTRICT_TEST_USER: postgres
+      PGPASSWORD: ostrict-ci
+    steps: &engine-steps
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -e '.[dev,mysql,sqlserver,clickhouse,trino,oracle]'
+      - run: pytest -q tests/test_engines.py -rs
+
+  engine-mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ostrict-ci
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -postrict-ci" --health-interval 5s --health-retries 20
+    env:
+      OSTRICT_TEST_ENGINE: mysql
+      OSTRICT_TEST_PORT: "3306"
+      OSTRICT_TEST_USER: root
+      OSTRICT_TEST_PASSWORD: ostrict-ci
+    steps: *engine-steps
+
+  engine-mariadb:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ostrict-ci
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-retries 20
+    env:
+      OSTRICT_TEST_ENGINE: mariadb
+      OSTRICT_TEST_PORT: "3306"
+      OSTRICT_TEST_USER: root
+      OSTRICT_TEST_PASSWORD: ostrict-ci
+    steps: *engine-steps
+
+  engine-sqlserver:
+    runs-on: ubuntu-latest
+    services:
+      sqlserver:
+        # 2019, not 2022: the compiled SQL must not need DATETRUNC
+        image: mcr.microsoft.com/mssql/server:2019-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Ostrict-ci-2026
+        ports: ["1433:1433"]
+    env:
+      OSTRICT_TEST_ENGINE: sqlserver
+      OSTRICT_TEST_PORT: "1433"
+      OSTRICT_TEST_USER: sa
+      OSTRICT_TEST_PASSWORD: Ostrict-ci-2026
+    steps: *engine-steps
+
+  engine-clickhouse:
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8
+        env:
+          CLICKHOUSE_USER: ostrict
+          CLICKHOUSE_PASSWORD: ostrict-ci
+        ports: ["8123:8123"]
+    env:
+      OSTRICT_TEST_ENGINE: clickhouse
+      OSTRICT_TEST_PORT: "8123"
+      OSTRICT_TEST_USER: ostrict
+      OSTRICT_TEST_PASSWORD: ostrict-ci
+    steps: *engine-steps
+
+  engine-trino:
+    runs-on: ubuntu-latest
+    services:
+      trino:
+        image: trinodb/trino:latest
+        ports: ["8080:8080"]
+    env:
+      OSTRICT_TEST_ENGINE: trino
+      OSTRICT_TEST_PORT: "8080"
+      OSTRICT_TEST_USER: ostrict
+    steps: *engine-steps
+
+  engine-oracle:
+    runs-on: ubuntu-latest
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim
+        env:
+          ORACLE_PASSWORD: ostrict-ci
+        ports: ["1521:1521"]
+        options: >-
+          --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 30
+    env:
+      OSTRICT_TEST_ENGINE: oracle
+      OSTRICT_TEST_PORT: "1521"
+      OSTRICT_TEST_USER: system
+      OSTRICT_TEST_PASSWORD: ostrict-ci
+    steps: *engine-steps

@@ -1,13 +1,14 @@
 # Semantic view for the synthetic online shop used by `ostrict demo`.
 # The data is made up (see ostrict/demo/data.py). The view encodes four textbook revenue rules:
 #   * revenue is booked on the invoice date, and cancelled orders are never invoiced;
-#   * foreign currencies are converted at the rate of the day the money moved, rounded down to the cent;
+#   * foreign currencies are converted at the rate of the day the money moved, rounded down to the cent
+#     (rates are stored as integers, US dollars per unit x 10,000, so every engine computes them exactly);
 #   * a refund reduces revenue in the month it was paid;
 #   * orders of internal accounts (staff, QA) are excluded.
 # Invoices and refunds share two conformed dimensions, a calendar and the markets, so one request can
 # combine them by month and market.
 name: revenue_demo
-dialect: duckdb
+dialect: duckdb  # the dialect the expressions below are written in; compiles to any engine
 comment: Invoiced revenue and refunds, in US dollars, of a made-up online shop selling in three markets.
 ai_sql_generation: >-
   Route revenue, refund and order-count questions here. Always filter day to a date range; a reporting
@@ -17,11 +18,11 @@ tables:
   invoices:
     source: >-
       SELECT o.order_id, o.market, o.invoiced_on,
-             FLOOR(o.amount_cents * fx.usd_rate) * 0.01 AS amount_usd
+             FLOOR(o.amount_cents * fx.usd_rate_e4 / 10000.0) * 0.01 AS amount_usd
       FROM shop.orders o
       JOIN shop.customers c ON c.customer_id = o.customer_id
       JOIN shop.fx_rates fx ON fx.currency = o.currency AND fx.rate_date = o.invoiced_on
-      WHERE o.invoiced_on IS NOT NULL AND NOT c.is_internal
+      WHERE o.invoiced_on IS NOT NULL AND c.is_internal = 0
     primary_key: [order_id]
     comment: >-
       One row per invoiced order of an external customer, converted to US dollars at the invoice-date rate.
@@ -29,21 +30,20 @@ tables:
   refund_payments:
     source: >-
       SELECT r.refund_id, o.market, r.refunded_on,
-             FLOOR(r.amount_cents * fx.usd_rate) * 0.01 AS amount_usd
+             FLOOR(r.amount_cents * fx.usd_rate_e4 / 10000.0) * 0.01 AS amount_usd
       FROM shop.refunds r
       JOIN shop.orders o ON o.order_id = r.order_id
       JOIN shop.customers c ON c.customer_id = o.customer_id
       JOIN shop.fx_rates fx ON fx.currency = o.currency AND fx.rate_date = r.refunded_on
-      WHERE NOT c.is_internal
+      WHERE c.is_internal = 0
     primary_key: [refund_id]
     comment: >-
       One row per refund paid to an external customer, converted to US dollars at the refund-date rate.
       Primary date: refunded_on. Source: shop.refunds, shop.orders, shop.customers and shop.fx_rates.
   calendar:
-    source: >-
-      SELECT CAST(d AS DATE) AS day FROM range(DATE '2025-01-01', DATE '2028-01-01', INTERVAL 1 DAY) AS t(d)
+    source: shop.calendar
     primary_key: [day]
-    comment: 'One row per calendar day, shared by invoices and refunds. Primary date: day. Source: generated.'
+    comment: 'One row per calendar day, shared by invoices and refunds. Primary date: day. Source: shop.calendar.'
   markets:
     source: shop.markets
     primary_key: [market]

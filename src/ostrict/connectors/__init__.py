@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .base import WarehouseConnector
 
-__all__ = ["WarehouseConnector", "from_config"]
+__all__ = ["CONNECTOR_TYPES", "WarehouseConnector", "from_config"]
 
 
 def from_config(cfg: dict, base_dir: str | Path = ".") -> WarehouseConnector:
@@ -42,7 +42,52 @@ def from_config(cfg: dict, base_dir: str | Path = ".") -> WarehouseConnector:
             statement_timeout_ms=int(cfg.get("statement_timeout_ms", 30_000)),
             max_bytes=cfg.get("max_bytes"),
         )
-    raise ValueError(f"unknown connector type '{kind}' (duckdb | bigquery | postgres | snowflake)")
+    if kind == "sqlite":
+        from .sqlite import SQLiteConnector
+
+        base = Path(base_dir)
+        return SQLiteConnector(
+            database=str(base / cfg["database"]) if cfg.get("database") else ":memory:",
+            schemas={k: str(base / v) for k, v in (cfg.get("schemas") or {}).items()},
+        )
+    if kind in _SERVER_CONNECTORS:
+        module, cls_name = _SERVER_CONNECTORS[kind]
+        cls = getattr(__import__(f"{__name__}.{module}", fromlist=[cls_name]), cls_name)
+        args = {k: v for k, v in cfg.items() if k not in ("type", "password_env")}
+        args["password"] = _password(cfg, kind)
+        if "statement_timeout_ms" in args:
+            args["statement_timeout_ms"] = int(args["statement_timeout_ms"])
+        return cls(**args)
+    raise ValueError(f"unknown connector type '{kind}' ({' | '.join(CONNECTOR_TYPES)})")
+
+
+_SERVER_CONNECTORS = {
+    "mysql": ("mysql", "MySQLConnector"),
+    "mariadb": ("mysql", "MySQLConnector"),
+    "sqlserver": ("sqlserver", "SQLServerConnector"),
+    "clickhouse": ("clickhouse", "ClickHouseConnector"),
+    "trino": ("trino", "TrinoConnector"),
+    "oracle": ("oracle", "OracleConnector"),
+}
+CONNECTOR_TYPES = ("duckdb", "postgres", "bigquery", "snowflake", "sqlite", *_SERVER_CONNECTORS)
+
+
+def _password(cfg: dict, kind: str) -> str | None:
+    """The password comes from the environment variable named by ``password_env``, never the file."""
+    import os
+
+    if cfg.get("password"):
+        raise ValueError(
+            f"{kind} connector: the config file contains a password; remove it and name an "
+            "environment variable that holds it instead (password_env: MY_DB_PASSWORD)"
+        )
+    name = cfg.get("password_env")
+    if not name:
+        return None
+    value = os.environ.get(name)
+    if value is None:
+        raise ValueError(f"{kind} connector: environment variable '{name}' is not set")
+    return value
 
 
 def _postgres_dsn(cfg: dict) -> str:
