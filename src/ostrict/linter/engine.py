@@ -24,6 +24,18 @@ DEFAULT_SECURITY_DENY = (
     "row_access_*",
 )
 
+# Credentials and government identifiers: denied on top of whatever security_deny says, so a
+# custom deny-list can never forget them. Only security_allowlist lets one through.
+ALWAYS_DENY = (
+    "password", "*_password", "passwd", "*_passwd", "password_hash",
+    "*token", "*_secret", "secret", "api_key", "*_api_key", "apikey", "*_apikey",
+    "private_key", "*_private_key",
+    "ssn", "*_ssn", "passport", "passport_no", "passport_number", "*_passport",
+    "identityid", "identity_id", "*_identity_id", "identity_no", "identity_number",
+    "national_id", "national_id_*", "citizen_id", "citizen_id_*", "id_card", "id_card_*", "idcard*",
+    "cccd", "cmnd",
+)
+
 
 @dataclass(frozen=True)
 class LintConfig:
@@ -36,6 +48,11 @@ class LintConfig:
     max_case_conditions: int = 2  # SV-R5.1
     max_repeated_predicates: int = 5  # SV-R5.2
     max_comment_length: int = 400  # SV-R8.4
+
+    @property
+    def deny_patterns(self) -> tuple[str, ...]:
+        """security_deny plus the credential / government-ID floor (ALWAYS_DENY)."""
+        return (*self.security_deny, *ALWAYS_DENY)
 
     @classmethod
     def from_mapping(cls, cfg: dict | None) -> LintConfig:

@@ -330,3 +330,14 @@ def test_r6_security_plumbing_traces_every_union_branch():
               "UNION ALL SELECT id, signup_date, region, birthday FROM s.customers_archive")
     cfg = LintConfig(security_deny=("birthday",))
     assert "ERR_SECURITY_PLUMBING_EXPOSED" in errors_of(_with_select_source(select), cfg)
+
+
+def test_r6_credential_floor_survives_a_custom_deny_list():
+    raw = V()
+    raw["dimensions"].append(
+        {"table": "customers", "name": "refresh_token", "expr": "refresh_token",
+         "comment": "Session refresh token of the customer account."}
+    )
+    assert "ERR_SECURITY_PLUMBING_EXPOSED" in errors_of(raw, LintConfig(security_deny=("acl_*",)))
+    allow = LintConfig(security_deny=("acl_*",), security_allowlist=("refresh_token",))
+    assert "ERR_SECURITY_PLUMBING_EXPOSED" not in errors_of(raw, allow)

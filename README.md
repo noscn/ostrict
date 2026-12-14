@@ -35,8 +35,8 @@ This project makes the semantic model a **blueprint, never a materialization**:
   refuses runaway scans (Postgres gets a statement timeout instead).
   One view file compiles unchanged for BigQuery, Snowflake, Postgres or
   DuckDB, and exchanges via OSI — no lock-in to outgrow.
-- **Scaffolding & studio.** `ostrict scaffold` drafts a lint-clean view from
-  dbt metadata or a live schema; `ostrict ui` is a local, strictly read-only
+- **Scaffolding & studio.** `ostrict scaffold` drafts a view from dbt
+  metadata or a live schema, with a TODO list of what it could not decide; `ostrict ui` is a local, strictly read-only
   join-DAG with every finding pinned to the node or edge it concerns;
   `ostrict export|import` speak OSI losslessly.
 - **MCP server & deterministic eval.** Five tools (`list_semantic_views`,
@@ -165,17 +165,28 @@ dimensions, labeled as inferences. Engineers can pin decisions in dbt with
 `meta: {semantic: {kind: fact|dimension|skip, values: [...]}}`, so a
 regenerated scaffold keeps their tuning. Connector mode reads
 `INFORMATION_SCHEMA` instead and guesses keys and joins from `*_id` naming
+and from business-code keys named after their table (`SELLERCODE`,
+`CUSTOMERNO`)
 (on Postgres it reads the declared constraints instead: a table without a
 `PRIMARY KEY` falls back to the naming guess, and joins come from the declared
 `FOREIGN KEY`s whenever the selected tables have any);
 `--sample-values` additionally runs a bounded `SELECT DISTINCT … LIMIT 21`
-per text column. Every keyed table gets a `COUNT` metric, sequence-like
-columns get no sample `SUM`, and columns that merely look like personal data
-are kept but flagged `TODO(PII-check)`. The draft is linted at generation
-time; anything the ground rules would reject — a second join path, a
-deny-listed column — becomes a `# TODO` comment instead, name-matched foreign
-keys become paste-ready candidate-join snippets, and `ostrict scaffold`'s
-output is accepted by `ostrict lint` with zero errors.
+per text column. Every keyed table gets a `COUNT` metric; sequence, code,
+flag, status and type columns get no sample `SUM`; columns that merely look
+like personal data (names, addresses, birth dates, masked contacts, plates)
+are kept but flagged `TODO(PII-check)`; credentials and government IDs are
+never drafted. The draft is linted at generation time and its header says how
+many errors remain: a second join path or a deny-listed column becomes a
+`# TODO` comment, and joins nobody declared become paste-ready candidate
+snippets — sometimes with a note to declare the business key as the parent's
+primary key first. Until you paste them, tables the scaffold could not join
+stay orphaned and `ostrict lint` reports them as errors.
+
+**What the scaffold cannot decide for you** is what the numbers mean: whether
+cancelled or soft-deleted rows count, which of several dates defines a
+period, what a metric must reconcile to. Expect to spend most of the modelling
+time there — and to check the view against a report the business already
+trusts.
 
 ## Visual studio
 
@@ -261,6 +272,13 @@ The server speaks **stdio** and is designed to run next to the agent, on your
 machine, with your credentials. If you expose it over a network (HTTP/SSE,
 a gateway, a shared host), authentication, transport security and tenant
 isolation are yours to provide — nothing here does that for you.
+
+The deny-list (`lint: security_deny`) refuses matching columns as dimensions
+or facts, including when a table's SELECT `source:` renames them. Whatever
+list you configure, credentials and government identifiers (`password`,
+`*token`, `*_secret`, `api_key`, `ssn`, `passport`, `identity_id`,
+`national_id`, …) are always denied; only `security_allowlist` lets one
+through.
 
 Expect defense in depth from the warehouse side too: run the connector with a
 **least-privilege, read-only** account scoped to the datasets the views name.

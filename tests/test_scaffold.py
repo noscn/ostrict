@@ -133,3 +133,59 @@ def test_scaffold_cli_end_to_end(tmp_path):
     assert "note:" in run.stderr
     run = subprocess.run([*cli, "lint", str(out)], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+def _app_db_tables():
+    """An application database: uppercase names, surrogate IDs, business-code keys, no FKs."""
+    customer = TableDraft(
+        name="APP_CUSTOMER", source="APP.APP_CUSTOMER", primary_key=["ID"],
+        columns=[ColumnDraft(n, t) for n, t in [
+            ("ID", "INTEGER"), ("CUSTOMERNO", "VARCHAR"), ("CUSTOMERNAME", "VARCHAR"), ("PASSWORD", "VARCHAR"),
+            ("SESSIONTOKEN", "VARCHAR"), ("NATIONAL_ID", "VARCHAR"), ("DATEOFBIRTH", "VARCHAR"),
+            ("EMAIL_HASH", "VARCHAR"), ("LICENSEPLATE", "VARCHAR"), ("ARCHIVEDFLAG", "INTEGER"),
+            ("ACCOUNTSTATUS", "INTEGER"), ("ISVERIFIED", "INTEGER"), ("PLANTYPE", "INTEGER"),
+            ("CREDITBALANCE", "NUMERIC"), ("CREATEDTIME", "TIMESTAMP")]],
+    )
+    seller = TableDraft(
+        name="APP_SELLER", source="APP.APP_SELLER", primary_key=["ID"],
+        columns=[ColumnDraft("ID", "INTEGER"), ColumnDraft("SELLERCODE", "VARCHAR"), ColumnDraft("NAME", "VARCHAR")],
+    )
+    order = TableDraft(
+        name="APP_ORDER", source="APP.APP_ORDER", primary_key=["ID"],
+        columns=[ColumnDraft(n, t) for n, t in [
+            ("ID", "INTEGER"), ("CUSTOMERNO", "VARCHAR"), ("SELLERCODE", "VARCHAR"), ("AMOUNT", "NUMERIC"),
+            ("ISREFUNDED", "INTEGER"), ("LINE_NO", "NUMERIC"), ("CREATEDTIME", "TIMESTAMP")]],
+    )
+    return [customer, seller, order]
+
+
+def test_scaffold_never_drafts_credentials_or_government_ids():
+    # a custom deny-list replaces the defaults, but the credential floor still applies
+    res = generate(_app_db_tables(), name="app", lint_config=LintConfig(security_deny=("acl_*",)))
+    body = "\n".join(line for line in res.text.splitlines() if not line.startswith("#"))
+    for col in ("PASSWORD", "SESSIONTOKEN", "NATIONAL_ID"):
+        assert f"expr: {col}\n" not in body, col
+    allowed = generate(_app_db_tables(), name="app", lint_config=LintConfig(security_allowlist=("sessiontoken",)))
+    assert "expr: SESSIONTOKEN" in allowed.text
+
+
+def test_scaffold_flags_personal_data_in_app_naming():
+    res = generate(_app_db_tables(), name="app")
+    pii = next(n for n in res.notes if n.startswith("TODO(PII-check) table APP_CUSTOMER"))
+    for col in ("CUSTOMERNAME", "DATEOFBIRTH", "EMAIL_HASH", "LICENSEPLATE"):
+        assert col in pii, col
+
+
+def test_scaffold_drafts_no_sum_of_flags_statuses_or_types():
+    res = generate(_app_db_tables(), name="app")
+    sums = {m.expr for m in res.view.metrics}
+    for col in ("ARCHIVEDFLAG", "ACCOUNTSTATUS", "ISVERIFIED", "PLANTYPE", "ISREFUNDED", "LINE_NO"):
+        assert not any(col in s for s in sums), col
+    assert any("CREDITBALANCE" in s for s in sums) and any("AMOUNT)" in s for s in sums)
+
+
+def test_scaffold_suggests_joins_on_business_code_keys():
+    res = generate(_app_db_tables(), name="app")
+    assert "from: APP_ORDER (SELLERCODE)" in res.text and "to: APP_SELLER (SELLERCODE)" in res.text
+    assert "from: APP_ORDER (CUSTOMERNO)" in res.text and "to: APP_CUSTOMER (CUSTOMERNO)" in res.text
+    assert "first set APP_SELLER.primary_key: [SELLERCODE]" in res.text  # surrogate ID today

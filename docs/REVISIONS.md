@@ -398,3 +398,30 @@ column types shaped these fixes:
     from it still lints; its value reaching the output through `CAST`, `TRIM`,
     arithmetic or a `THEN` branch does. Views that relied on the old gap now
     fail lint; allow-list the column if exposing it is intended.
+
+# v0.6.3 — safe scaffolding for application databases
+
+46. **Credentials and government IDs are always denied.** `security_deny`
+    replaces the defaults when configured, so a custom list could forget
+    `password` or a token column, and the scaffold drafted them as dimensions
+    with no warning. A fixed floor (`password`, `*token`, `*_secret`,
+    `api_key`, `ssn`, `passport`, `identity_id`, `national_id`, `cccd`, …) now
+    applies on top of any configured list, in both the linter and the
+    scaffold; only `security_allowlist` lets one through. Views exposing such
+    a column now fail lint.
+47. **The scaffold reads application databases better.** Run against a real
+    application database (uppercase names, surrogate IDs, no declared foreign
+    keys), it flagged no personal data, drafted 16 sums of flags and statuses,
+    and joined nothing. Now:
+    - personal-data flags cover app-style names (`CUSTOMERNAME`, `DATEOFBIRTH`,
+      `*ADDRESS*`, `*_MASK`, plates, card numbers);
+    - no sample `SUM` is drafted for code, flag, status, type or `is_*`
+      columns;
+    - joins are suggested on business-code keys named after their table
+      (`SELLERCODE` → the seller table, `CUSTOMERNO` → the customer table), with
+      a note to declare that code as the parent's primary key when the parent
+      is keyed by a surrogate ID.
+48. **The README no longer promises a lint-clean scaffold.** Tables the
+    scaffold cannot join stay orphaned until the suggested joins are pasted,
+    and the README now says what the scaffold cannot decide: which rows count,
+    which date defines a period, what a metric must reconcile to.

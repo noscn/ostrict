@@ -321,7 +321,7 @@ def r6_security_plumbing(view, graph, cfg):
     lineages: dict[str, dict | None] = {}
 
     def denied(n: str) -> bool:
-        return n not in allowed and any(fnmatch.fnmatch(n, pat) for pat in cfg.security_deny)
+        return n not in allowed and any(fnmatch.fnmatch(n, pat) for pat in cfg.deny_patterns)
 
     for d in (*view.dimensions, *view.facts):
         tree = view.parse_expr(d.expr)

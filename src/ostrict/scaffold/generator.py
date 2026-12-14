@@ -82,10 +82,14 @@ _STRINGY = ("VARCHAR", "TEXT", "STRING", "CHAR")
 _SAMPLE_CAP = 15  # SV-R6.7: declare Values: only for genuinely low-cardinality columns
 
 # Kept but flagged: names that usually mean personal data (the deny-list blocks, this warns).
-PII_SUSPECT = ("email", "*email", "phone", "*phone", "mobile", "firstname", "lastname",
-               "fullname", "*_name", "bank*", "iban", "passport", "ssn", "dob")
-_SKIP_SUM_SUFFIXES = ("_no", "_num", "_code")
-_SKIP_SUM_NAMES = {"sequence", "version", "rank", "status_code"}
+PII_SUSPECT = ("*email*", "*phone*", "*mobile*", "firstname", "lastname", "first_name", "last_name",
+               "*fullname", "*full_name", "*_name", "*membername", "*customername", "*username",
+               "*address*", "*birth*", "dob", "*_dob", "*plate*", "*_mask", "*cardno", "*card_no",
+               "*card_number", "bank*", "iban", "passport*", "ssn")
+# numeric columns whose SUM means nothing: sequences, codes, flags, statuses and types
+_SKIP_SUM_SUFFIXES = ("_no", "_num", "_code", "code", "flag", "status", "type", "_yn", "gender")
+_SKIP_SUM_PREFIXES = ("is_", "has_")
+_SKIP_SUM_NAMES = {"sequence", "version", "rank", "status_code", "yn"}
 _DEV_SCHEMA_PREFIXES = ("dev_", "sandbox_", "staging_")
 _MAX_CANDIDATE_JOINS = 20
 
@@ -163,7 +167,7 @@ def _denied(name: str, cfg: LintConfig) -> bool:
     n = name.lower()
     if n in (a.lower() for a in cfg.security_allowlist):
         return False
-    return any(fnmatch.fnmatch(n, pat) for pat in cfg.security_deny)
+    return any(fnmatch.fnmatch(n, pat) for pat in cfg.deny_patterns)
 
 
 def _pii_suspect(name: str) -> bool:
@@ -173,7 +177,8 @@ def _pii_suspect(name: str) -> bool:
 
 def _skip_sum(name: str) -> bool:
     n = name.lower()
-    return n in _SKIP_SUM_NAMES or n.endswith(_SKIP_SUM_SUFFIXES)
+    flag_like = n.startswith(_SKIP_SUM_PREFIXES) or (n.startswith("is") and n.isalpha() and len(n) > 4)
+    return n in _SKIP_SUM_NAMES or n.endswith(_SKIP_SUM_SUFFIXES) or flag_like
 
 
 def _fk_base(column: str) -> str | None:
@@ -183,6 +188,25 @@ def _fk_base(column: str) -> str | None:
     if column.endswith("Id") and len(column) > 2:
         return column[:-2]
     return None
+
+
+_CODE_SUFFIXES = ("_code", "code", "_cd", "cd", "_no", "no", "_key", "key")
+
+
+def _code_base(column: str) -> str | None:
+    """sellercode -> seller, CUSTOMERNO -> customer: business keys named after their table."""
+    n = column.lower()
+    for suffix in _CODE_SUFFIXES:
+        if n.endswith(suffix) and len(n) - len(suffix) >= 3:
+            return n[: -len(suffix)].rstrip("_")
+    return None
+
+
+def _table_matches(table: str, base: str) -> bool:
+    """Does `table` (maybe prefixed, e.g. APP_COM_COMPANY) name the entity `base`?"""
+    t = table.lower()
+    tail = t.rsplit("_", 1)[-1]
+    return base in (t, _singular(t), tail, _singular(tail)) or t.endswith("_" + base)
 
 
 def _meta_semantic(col: ColumnDraft) -> dict:
@@ -324,7 +348,9 @@ def generate(
         if c["kind"] == "fact" and c["skip_sum"]:
             skipped_sums.setdefault(c["table"].name, []).append(c["column"].name)
     for tname, cols in sorted(skipped_sums.items()):
-        notes.append(f"table {tname}: no sample SUM metric for sequence-like column(s): {', '.join(cols)}")
+        notes.append(
+            f"table {tname}: no sample SUM metric for sequence, code, flag or status column(s): {', '.join(cols)}"
+        )
     for tname, n in sorted(untyped.items()):
         notes.append(f"table {tname}: {n} column(s) have no declared type; drafted as plain dimensions")
     if untyped:
@@ -413,6 +439,26 @@ def generate(
                         f"- name: {t.name}_to_{p.name}\n  from: {t.name} ({c.name})\n"
                         f"  to: {p.name} ({p.primary_key[0]})"
                     )
+    # business-code keys (SELLERCODE, CUSTOMERNO) shared with the table they name; when that
+    # table is keyed by a surrogate ID instead, the snippet says which key to declare first
+    seen_pairs = {(t.name, p.name) for t in tables for p in tables if any(
+        f"from: {t.name} (" in s and f"to: {p.name} (" in s for s in candidate_joins)}
+    for t in tables:
+        for c in t.columns:
+            base = _code_base(c.name)
+            if not base:
+                continue
+            for p in tables:
+                if p is t or (t.name, p.name) in declared_pairs or (t.name, p.name) in seen_pairs:
+                    continue
+                if not _table_matches(p.name, base) or c.name not in {pc.name for pc in p.columns}:
+                    continue
+                seen_pairs.add((t.name, p.name))
+                needs_key = p.primary_key != [c.name]
+                candidate_joins.append(
+                    (f"# first set {p.name}.primary_key: [{c.name}] if it is unique there\n" if needs_key else "")
+                    + f"- name: {t.name}_to_{p.name}\n  from: {t.name} ({c.name})\n  to: {p.name} ({c.name})"
+                )
     candidate_joins = candidate_joins[:_MAX_CANDIDATE_JOINS]
     if candidate_joins:
         notes.append(
