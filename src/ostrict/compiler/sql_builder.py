@@ -244,8 +244,12 @@ def _aggregate(view, graph, home, metrics, dims, dim_filters, config):
     # so a metric's population never depends on which dimensions were requested
     conditions += _expand_table_filters(view, graph, home, tables, metrics)
 
-    # FinOps: partition requirements for every involved table
-    preds_by_table = {t: partition_predicates(view, view.tables[t], dim_filters, config) for t in sorted(tables)}
+    # FinOps: partition requirements for every table the joins pass through, including
+    # intermediate tables on a multi-hop path that no field of the request names
+    path_tables = set(tables)
+    for t in tables - {home}:
+        path_tables.update(rel.parent for rel in graph.reach[home][t])
+    preds_by_table = {t: partition_predicates(view, view.tables[t], dim_filters, config) for t in sorted(path_tables)}
 
     sel = exp.select(*projections).from_(_source(view, home, preds_by_table[home]))
     joined: list[str] = []

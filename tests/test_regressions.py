@@ -185,3 +185,64 @@ def test_values_that_cannot_round_trip_are_still_refused(bad):
     dims = tuple(d.model_copy(update={"values": (bad,)}) if d.name == "channel" else d for d in view.dimensions)
     with pytest.raises(CompilerError, match="Values:"):
         to_native_yaml(view.model_copy(update={"dimensions": dims}))
+
+
+# A dimension two joins away must compile even when nothing in the request names the
+# table in the middle of the path (it used to raise KeyError on that table).
+HOP_SPEC = """
+name: hops
+dialect: duckdb
+comment: Members and where they registered.
+tables:
+  members:
+    source: hop.members
+    primary_key: [member_id]
+    comment: 'One row per member. Primary date: joined_on. Source: hop.members.'
+  stores:
+    source: hop.stores
+    primary_key: [store_id]
+    comment: 'One row per store. Source: hop.stores.'
+  regions:
+    source: hop.regions
+    primary_key: [region_id]
+    comment: 'One row per region. Source: hop.regions.'
+relationships:
+  - name: members_stores
+    from: members (store_id)
+    to: stores (store_id)
+  - name: stores_regions
+    from: stores (region_id)
+    to: regions (region_id)
+dimensions:
+  members.joined_on:
+    expr: joined_on
+    comment: 'Date the member joined. Grains: month.'
+  regions.region_name:
+    expr: region_name
+    comment: 'Region of the store where the member registered. Values: North, South.'
+metrics:
+  members.member_count:
+    expr: COUNT(member_id)
+    comment: 'Number of members. Additivity: additive.'
+"""
+HOP_SEED = """
+CREATE SCHEMA hop;
+CREATE TABLE hop.regions (region_id INT, region_name TEXT);
+CREATE TABLE hop.stores (store_id INT, region_id INT);
+CREATE TABLE hop.members (member_id INT, store_id INT, joined_on DATE);
+INSERT INTO hop.regions VALUES (1, 'North'), (2, 'South');
+INSERT INTO hop.stores VALUES (10, 1), (11, 1), (20, 2);
+INSERT INTO hop.members VALUES (1, 10, DATE '2026-01-05'), (2, 11, DATE '2026-01-06'), (3, 20, DATE '2026-01-07');
+"""
+
+
+def test_dimension_two_joins_away_reaches_through_the_middle_table():
+    view = parse_yaml_view(HOP_SPEC)
+    cfg = LintConfig(no_primary_date_tables=["stores", "regions"])
+    req = {
+        "metrics": ["member_count"],
+        "dimensions": ["region_name"],
+        "filters": [{"field": "joined_on", "op": "between", "value": ["2026-01-01", "2026-01-31"]}],
+    }
+    rows = execute_semantic_query(view, req, DuckDBConnector(seed_sql=HOP_SEED), lint_config=cfg).rows
+    assert sorted((r["region_name"], r["member_count"]) for r in rows) == [("North", 2), ("South", 1)]

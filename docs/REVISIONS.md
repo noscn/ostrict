@@ -374,3 +374,13 @@ column types shaped these fixes:
     `NUMBER` columns draft as numeric facts. Install with `ostrict[snowflake]`.
     Experimental: tested against a simulated connection only, not yet against
     a live account.
+
+# v0.6.1 — multi-hop joins
+
+44. **A dimension two joins away compiles without help.** Asking for a metric
+    on `members` by a dimension on `regions`, reached through `stores`, failed
+    with `KeyError: 'stores'` whenever nothing in the request named the table
+    in the middle: partition predicates were computed only for tables the
+    request referenced, not for every table the join path passes through.
+    They now cover the whole path. Queries that happened to filter on a field
+    of the middle table never hit it, which is why it went unseen.
