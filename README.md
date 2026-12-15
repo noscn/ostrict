@@ -26,6 +26,9 @@ tool that can be reviewed, tested and replayed, and the agent calls that tool.**
 See it on made-up data in about a minute: `pip install "ostrict[duckdb]"`, then `ostrict demo`
 ([what the demo shows](#demo-four-revenue-reporting-traps-in-a-made-up-online-shop)).
 
+![ostrict demo: hand-written first-draft SQL matches 0 of 36 report cells on three of four
+columns; the ostrict view matches 36 of 36 on all four](https://raw.githubusercontent.com/noscn/ostrict/main/docs/demo.gif)
+
 **What ostrict does not do:** it does not find your definitions for you. Someone still has
 to agree what each number means. ostrict makes sure that, once agreed, every answer uses it.
 
@@ -415,6 +418,8 @@ src/ostrict/
 
 Design departures from the original blueprint, with reasons, are in
 [docs/REVISIONS.md](docs/REVISIONS.md).
+`scripts/demo_gif.py` redraws `docs/demo.gif` from the output of `ostrict demo`, so the GIF
+never shows numbers the demo did not print.
 
 ## Security & deployment responsibility
 
