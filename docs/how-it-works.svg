@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 330" width="920" height="330" role="img" aria-labelledby="title desc">
+  <title id="title">How ostrict works</title>
+  <desc id="desc">A semantic view written in YAML or DDL is checked by ostrict lint in CI. An AI agent sends a request over MCP naming metrics, dimensions and filters. The compiler turns the request into one SQL statement, the same every time, and runs it read-only on your database. The agent gets rows back, or a refusal with a hint.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; }
+    .box { fill: #f6f8fa; stroke: #8c959f; stroke-width: 1.5; }
+    .key { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
+    .agent { fill: #fff8c5; stroke: #9a6700; stroke-width: 1.5; }
+    .h { font: 600 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .t { font: 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #57606a; }
+    .l { font: italic 12.5px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #57606a; }
+    .a { stroke: #57606a; stroke-width: 1.6; fill: none; }
+    .ah { fill: #57606a; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .box { fill: #161b22; stroke: #6e7681; }
+      .key { fill: #0c2d6b; stroke: #4493f8; }
+      .agent { fill: #3b2e00; stroke: #d29922; }
+      .h { fill: #e6edf3; }
+      .t, .l { fill: #9198a1; }
+      .a { stroke: #9198a1; }
+      .ah { fill: #9198a1; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="ah" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="919" height="329" rx="10"/>
+
+  <!-- agent -->
+  <rect class="agent" x="470" y="24" width="220" height="64" rx="8"/>
+  <text class="h" x="580" y="50" text-anchor="middle">AI agent</text>
+  <text class="t" x="580" y="72" text-anchor="middle">understands the question</text>
+
+  <!-- request / answer between agent and compiler -->
+  <line class="a" x1="545" y1="88" x2="545" y2="196" marker-end="url(#arrow)"/>
+  <text class="l" x="537" y="130" text-anchor="end">MCP request:</text>
+  <text class="l" x="537" y="147" text-anchor="end">metrics, dimensions,</text>
+  <text class="l" x="537" y="164" text-anchor="end">filters (never SQL)</text>
+  <line class="a" x1="615" y1="196" x2="615" y2="88" marker-end="url(#arrow)"/>
+  <text class="l" x="623" y="138" text-anchor="start">rows, or a refusal</text>
+  <text class="l" x="623" y="155" text-anchor="start">with a hint</text>
+
+  <!-- bottom row -->
+  <rect class="box" x="24" y="200" width="190" height="96" rx="8"/>
+  <text class="h" x="119" y="230" text-anchor="middle">Semantic view</text>
+  <text class="t" x="119" y="254" text-anchor="middle">YAML or DDL, in Git</text>
+  <text class="t" x="119" y="274" text-anchor="middle">each definition written once</text>
+
+  <line class="a" x1="214" y1="248" x2="244" y2="248" marker-end="url(#arrow)"/>
+
+  <rect class="box" x="248" y="200" width="190" height="96" rx="8"/>
+  <text class="h" x="343" y="230" text-anchor="middle">ostrict lint</text>
+  <text class="t" x="343" y="254" text-anchor="middle">runs in CI</text>
+  <text class="t" x="343" y="274" text-anchor="middle">blocks a view with errors</text>
+
+  <line class="a" x1="438" y1="248" x2="466" y2="248" marker-end="url(#arrow)"/>
+
+  <rect class="key" x="470" y="200" width="220" height="96" rx="8"/>
+  <text class="h" x="580" y="230" text-anchor="middle">Compiler</text>
+  <text class="t" x="580" y="254" text-anchor="middle">one request, one SQL statement</text>
+  <text class="t" x="580" y="274" text-anchor="middle">the same SQL every time</text>
+
+  <line class="a" x1="690" y1="248" x2="720" y2="248" marker-end="url(#arrow)"/>
+
+  <rect class="box" x="724" y="200" width="172" height="96" rx="8"/>
+  <text class="h" x="810" y="230" text-anchor="middle">Your database</text>
+  <text class="t" x="810" y="254" text-anchor="middle">read-only, with a timeout</text>
+  <text class="t" x="810" y="274" text-anchor="middle">11 engines</text>
+</svg>
