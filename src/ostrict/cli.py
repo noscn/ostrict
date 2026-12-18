@@ -56,6 +56,21 @@ def cmd_compile(args) -> int:
     return 0
 
 
+def cmd_dimensions(args) -> int:
+    from .compiler import groupable_dimensions
+
+    view = load_view(args.view)
+    valid = groupable_dimensions(view)
+    if not args.metric:
+        for name, dims in valid.items():
+            print(f"{name}: {', '.join(dims) or '(none)'}")
+        return 0
+    names = [view.find_metric(ref).name for ref in args.metric]
+    common = [d for d in valid[names[0]] if all(d in valid[n] for n in names[1:])]
+    print("\n".join(common) if common else f"no dimension is valid for all of: {', '.join(names)}")
+    return 0
+
+
 def cmd_eval(args) -> int:
     from .eval.runner import run_eval
 
@@ -183,6 +198,12 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--dialect", default=None, help="bigquery | duckdb | snowflake | postgres")
     sp.add_argument("--config", default=None, help="strict_semantic.yml whose lint: section to apply")
     sp.set_defaults(fn=cmd_compile)
+
+    sp = sub.add_parser("dimensions", help="list the dimensions each metric can be grouped by or filtered on")
+    sp.add_argument("view")
+    sp.add_argument("-m", "--metric", action="append", default=[],
+                    help="only the dimensions valid for every metric given")
+    sp.set_defaults(fn=cmd_dimensions)
 
     sp = sub.add_parser("eval", help="run a Golden Questions YAML deterministically (SV-R10.2)")
     sp.add_argument("cases", help="golden questions YAML file")

@@ -479,3 +479,22 @@ column types shaped these fixes:
     `invoices.market` did not resolve. For ClickHouse the compiler now aliases
     qualified projections (`o.market AS market`). Found by the conformance
     check above.
+
+# Unreleased
+
+56. **Each metric lists the dimensions it can be grouped by.** A client used to
+    learn that a metric and a dimension do not combine only from an
+    `ERR_FANOUT_JOIN_FORBIDDEN` refusal. `inspect_semantic_view` now gives every
+    metric its `valid_dimensions`, and `ostrict dimensions VIEW [-m METRIC ...]`
+    prints them, or the dimensions valid for all the metrics given.
+    `groupable_dimensions` uses the compiler's own reachability checks,
+    including always-on table filters, and a test compares it with the compiler
+    on every metric, dimension, filter and metric pair of the fixtures. A
+    derived metric gets the dimensions valid for all of its base metrics.
+    Required date filters stay in `required_filters`.
+57. **Agents no longer read NULL as "no activity".** The MCP instructions said a
+    NULL metric cell means the fact had no rows for the group. A metric can also
+    return NULL by its own definition, for example a count that is unknown when
+    some of its data is incomplete. The instructions now say both, point to the
+    metric's comment, and ask agents not to report NULL as zero unless the
+    comment says so.

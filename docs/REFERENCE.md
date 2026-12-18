@@ -239,7 +239,18 @@ export time instead of hot-reloading.
 ```
 
 Time dimensions take a `__grain` suffix. Filters on dimensions apply before
-aggregation, filters on metrics after. Dimension-only queries are refused
+aggregation, filters on metrics after.
+
+Not every dimension fits every metric: grouping a metric by a dimension that
+does not sit on its table's child-to-parent path would double count, and is
+refused (`ERR_FANOUT_JOIN_FORBIDDEN`). To know before asking,
+`inspect_semantic_view` lists each metric's `valid_dimensions`, and the CLI
+prints them:
+
+```bash
+ostrict dimensions views/ecommerce.yaml                         # every metric
+ostrict dimensions views/ecommerce.yaml -m revenue -m order_count  # valid for both
+``` Dimension-only queries are refused
 (`ERR_METRIC_REQUIRED`) — value discovery goes through `get_dimension_values`,
 a bounded `SELECT DISTINCT … LIMIT ≤ 50`.
 

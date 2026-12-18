@@ -49,6 +49,7 @@ from ..compiler import (
     compile_dimension_values,
     compile_semantic_query,
     execute_semantic_query,
+    groupable_dimensions,
 )
 from ..connectors import from_config
 from ..linter import LintConfig
@@ -60,13 +61,17 @@ from ..parsers import load_view, load_views
 INSTRUCTIONS = f"""\
 Query governed business metrics without writing SQL.
 1. list_semantic_views, then inspect_semantic_view for its metrics and dimensions.
+   Each metric lists its valid_dimensions: the only dimensions it can be grouped by
+   or filtered on. Combine metrics only on dimensions valid for all of them.
 2. query with execute_semantic_query: metric names, dimension names (time dimensions
    take a grain suffix, e.g. order_date__month) and structured filters
    [{{"field": ..., "op": ..., "value": ...}}]. Ops: {", ".join(FILTER_OPS)}.
 3. compile_semantic_query shows the SQL and scan estimate without running it.
 4. get_dimension_values resolves exact categorical values (never dump raw rows).
-In answers that mix metrics from different fact tables, a NULL metric cell means
-that fact had no rows for that group (no activity), not an error.
+A NULL metric cell is not an error. In answers that mix metrics from different fact
+tables it usually means that fact had no rows for the group (no activity). A metric
+can also return NULL by definition, e.g. when its data is incomplete: its comment
+says when. Do not report NULL as zero unless the metric's comment says so.
 Every refusal names an error code and how to fix the request — repair and retry.
 """
 
@@ -173,10 +178,15 @@ def list_semantic_views() -> list[dict]:
 
 @server.tool()
 def inspect_semantic_view(view: str) -> dict:
-    """Metrics, dimensions (grains, declared values, synonyms) and required filters of one view."""
+    """Metrics, dimensions (grains, declared values, synonyms) and required filters of one view.
+
+    Each metric's valid_dimensions are the dimensions it can be grouped by or filtered on;
+    any other dimension is refused (ERR_FANOUT_JOIN_FORBIDDEN).
+    """
     with _caller_errors():
         st = _state()
         v = st.view(view)
+        valid = groupable_dimensions(v)
         required = sorted({t.partition.dimension for t in v.tables.values() if t.partition})
         return {
             "name": v.name,
@@ -199,6 +209,7 @@ def inspect_semantic_view(view: str) -> dict:
                     "derived": m.is_derived,
                     "synonyms": list(m.synonyms),
                     "non_additive_by": m.non_additive_by,
+                    "valid_dimensions": valid[m.name],
                 }
                 for m in v.metrics
             ],

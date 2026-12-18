@@ -84,6 +84,8 @@ def test_mcp_server_stdio_end_to_end():
     assert out["views"][0]["name"] == "ecommerce"
     assert {m["name"] for m in out["inspect"]["metrics"]} >= {"revenue", "aov", "stock_units"}
     assert out["inspect"]["required_filters"] == ["order_date", "snapshot_date"]
+    by_metric = {m["name"]: m["valid_dimensions"] for m in out["inspect"]["metrics"]}
+    assert "category" in by_metric["revenue"] and "category" not in by_metric["order_count"]
     assert out["values"] == ["store", "web"]
     assert out["compile"]["columns"] == ["revenue"] and "SELECT" in out["compile"]["sql"]
     rows = out["execute"]["rows"]

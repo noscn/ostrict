@@ -55,7 +55,7 @@ Every refusal names a reason and a fix. The common ones, in plain words:
 |---|---|---|
 | *metric required / no raw rows* | Lists of individual records aren't served through this tool | Ask for a number (a count, a sum) instead of a list |
 | *add a bounding filter on &lt;date&gt;* | The table is too big to scan without a time window | Add "in October", "since June 1", … |
-| *not an ancestor / would duplicate rows* | That breakdown doesn't mathematically fit that metric (it would double count) | Ask that metric with a breakdown from its own area, or split into two questions |
+| *not an ancestor / would duplicate rows* | That breakdown doesn't mathematically fit that metric (it would double count) | Ask which breakdowns fit that metric (the agent can list them), or split into two questions |
 | *must be pinned to one date* | A snapshot figure (like stock on hand) can't be summed across days | Ask "as of &lt;date&gt;" or "per day" |
 | *unknown metric … did you mean* | A name isn't in the catalog | Use the suggestion, or ask what's available |
 | *limit exceeds the cap* | The result would be too large | Narrow the window or the breakdown |
