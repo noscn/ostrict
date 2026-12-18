@@ -15,7 +15,7 @@ from ..models.query import CompiledQuery, Filter, QueryResult, SemanticQueryRequ
 from ..plugins.base import CompilerPlugin
 from .guardrails import CompileConfig
 from .resolver import Graph, build_graph
-from .sql_builder import build_dimension_values_query, build_query
+from .sql_builder import build_dimension_values_query, build_query, groupable_dimensions
 
 if TYPE_CHECKING:
     from ..linter import LintConfig
@@ -79,6 +79,7 @@ __all__ = [
     "compile_dimension_values",
     "compile_semantic_query",
     "execute_semantic_query",
+    "groupable_dimensions",
 ]
 
 

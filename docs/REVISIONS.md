@@ -479,3 +479,31 @@ column types shaped these fixes:
     `invoices.market` did not resolve. For ClickHouse the compiler now aliases
     qualified projections (`o.market AS market`). Found by the conformance
     check above.
+
+# v0.8.1 — agents know which breakdowns fit a metric
+
+56. **Each metric lists the dimensions it can be grouped by.** A client used to
+    learn that a metric and a dimension do not combine only from an
+    `ERR_FANOUT_JOIN_FORBIDDEN` refusal. `inspect_semantic_view` now gives every
+    metric its `valid_dimensions`, and `ostrict dimensions VIEW [-m METRIC ...]`
+    prints them, or the dimensions valid for all the metrics given.
+    `groupable_dimensions` uses the compiler's own reachability checks,
+    including always-on table filters, and a test compares it with the compiler
+    on every metric, dimension, filter and metric pair of the fixtures. A
+    derived metric gets the dimensions valid for all of its base metrics.
+    Required date filters stay in `required_filters`.
+57. **Agents no longer read NULL as "no activity".** The MCP instructions said a
+    NULL metric cell means the fact had no rows for the group. A metric can also
+    return NULL by its own definition, for example a count that is unknown when
+    some of its data is incomplete. The instructions now say both, point to the
+    metric's comment, and ask agents not to report NULL as zero unless the
+    comment says so.
+58. **The MCP server reports its version.** It answered `initialize` with an
+    empty `version`; it now sends the package version.
+59. **The demo view returns exact cents.** Its amounts were computed as
+    `FLOOR(...) * 0.01`, a floating-point value, so an agent could read
+    `1249033.5799999994`. They are now `DECIMAL(18, 2)`, built from the integer
+    cents with decimal arithmetic, so every engine returns exact amounts. The
+    demo's numbers are unchanged.
+60. **README links work on PyPI.** Links to files in the repository are now
+    absolute, so they resolve on the PyPI project page as well as on GitHub.

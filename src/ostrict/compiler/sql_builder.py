@@ -231,6 +231,40 @@ def _expand_table_filters(
     return conditions
 
 
+def groupable_dimensions(view: SemanticView) -> dict[str, list[str]]:
+    """For each metric, the dimensions it can be grouped by or filtered on.
+
+    A dimension qualifies when every table it reads, plus the always-on filters those tables
+    bring in, lies on a child->parent path from the home table of every base metric the
+    metric is computed from: the same checks the compiler applies (``_guard_reach`` and
+    ``_expand_table_filters``), so a combination listed here never fails with
+    ERR_FANOUT_JOIN_FORBIDDEN. Other requirements, such as a required date filter on a
+    partitioned table, are reported separately. Dimension names keep the view's order.
+    """
+    graph = build_graph(view)
+    per_home: dict[str, set[str]] = {}
+
+    def home_ok(home: str, dim: Dimension) -> bool:
+        try:
+            _, used = _dim_expr(view, dim, None)
+            _guard_reach(view, graph, home, used, f"dimension '{dim.name}'", [])
+            _expand_table_filters(view, graph, home, {home} | used, [])
+        except CompilerError as e:
+            if e.code == ERR_FANOUT_JOIN_FORBIDDEN:
+                return False
+            raise
+        return True
+
+    out: dict[str, list[str]] = {}
+    for m in view.metrics:
+        homes = {b.table for b in view.base_metrics(m)}
+        for home in homes:
+            if home not in per_home:
+                per_home[home] = {d.name for d in view.dimensions if home_ok(home, d)}
+        out[m.name] = [d.name for d in view.dimensions if all(d.name in per_home[h] for h in homes)]
+    return out
+
+
 # --------------------------------------------------------------------------- aggregates
 
 
