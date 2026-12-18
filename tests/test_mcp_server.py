@@ -38,7 +38,8 @@ async def _session_run():
     out = {}
     async with stdio_client(params) as (r, w):
         async with ClientSession(r, w) as s:
-            await s.initialize()
+            init = await s.initialize()
+            out["server_version"] = init.server_info.version
             out["tools"] = sorted(t.name for t in (await s.list_tools()).tools)
 
             res = await s.call_tool("list_semantic_views", {})
@@ -81,6 +82,9 @@ def test_mcp_server_stdio_end_to_end():
         "inspect_semantic_view",
         "list_semantic_views",
     ]
+    from ostrict import __version__
+
+    assert out["server_version"] == __version__
     assert out["views"][0]["name"] == "ecommerce"
     assert {m["name"] for m in out["inspect"]["metrics"]} >= {"revenue", "aov", "stock_units"}
     assert out["inspect"]["required_filters"] == ["order_date", "snapshot_date"]

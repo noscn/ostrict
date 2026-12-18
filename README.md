@@ -135,7 +135,7 @@ claude mcp add ostrict -e OSTRICT_CONFIG=$PWD/demo/ostrict.yml -- ostrict-mcp
 
 Any MCP client works the same way: run `ostrict-mcp` with `OSTRICT_CONFIG` pointing at an
 `ostrict.yml` that names your views and your connector. Configs for each engine, running from
-source and every command are in the [reference](docs/REFERENCE.md).
+source and every command are in the [reference](https://github.com/noscn/ostrict/blob/main/docs/REFERENCE.md).
 
 ## Engines
 
@@ -167,7 +167,7 @@ Engines that sqlglot can print but that have no connector or test here (Redshift
 and others) are not supported: the SQL may run, but nothing checks that its numbers are right.
 
 Every connector reads only, runs each statement under a timeout, and refuses a password written
-in the config file. Connector settings are in the [reference](docs/REFERENCE.md#connectors).
+in the config file. Connector settings are in the [reference](https://github.com/noscn/ostrict/blob/main/docs/REFERENCE.md#connectors).
 
 ## Visual studio
 
@@ -180,10 +180,10 @@ single HTML file. It is read-only; the YAML in Git stays the source of truth.
 
 ## Documentation
 
-- [Reference](docs/REFERENCE.md): connectors, writing and drafting views, querying, OSI, layout.
-- [User guide](docs/USER_GUIDE.md): asking questions through an agent, without writing SQL.
-- [OSI mapping](docs/osi-mapping.md): how a view maps to the Open Semantic Interchange format.
-- [Revisions](docs/REVISIONS.md): design decisions and changes, with reasons.
+- [Reference](https://github.com/noscn/ostrict/blob/main/docs/REFERENCE.md): connectors, writing and drafting views, querying, OSI, layout.
+- [User guide](https://github.com/noscn/ostrict/blob/main/docs/USER_GUIDE.md): asking questions through an agent, without writing SQL.
+- [OSI mapping](https://github.com/noscn/ostrict/blob/main/docs/osi-mapping.md): how a view maps to the Open Semantic Interchange format.
+- [Revisions](https://github.com/noscn/ostrict/blob/main/docs/REVISIONS.md): design decisions and changes, with reasons.
 
 ## Security & deployment responsibility
 
@@ -210,12 +210,12 @@ issues.
 ## Contributing
 
 Scope is deliberately strict and minimal — read
-[CONTRIBUTING.md](CONTRIBUTING.md) before proposing features. Short version:
+[CONTRIBUTING.md](https://github.com/noscn/ostrict/blob/main/CONTRIBUTING.md) before proposing features. Short version:
 determinism is non-negotiable, escape hatches get declined, and extensions
 belong in plugins.
 
 ## License
 
-Apache 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Fixtures and examples
+Apache 2.0 (see [LICENSE](https://github.com/noscn/ostrict/blob/main/LICENSE) and [NOTICE](https://github.com/noscn/ostrict/blob/main/NOTICE)). Fixtures and examples
 are a generic e-commerce schema; keep your company's semantic views in a
 private repository and point the server at them via `OSTRICT_CONFIG`.

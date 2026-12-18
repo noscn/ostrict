@@ -44,6 +44,7 @@ import yaml
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from .. import __version__
 from ..compiler import (
     CompileConfig,
     compile_dimension_values,
@@ -163,7 +164,7 @@ def _jsonable(v: Any) -> Any:
     return v
 
 
-server = MCPServer(name="ostrict", instructions=INSTRUCTIONS)
+server = MCPServer(name="ostrict", version=__version__, instructions=INSTRUCTIONS)
 
 
 @server.tool()

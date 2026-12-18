@@ -1,7 +1,8 @@
 # Semantic view for the synthetic online shop used by `ostrict demo`.
 # The data is made up (see ostrict/demo/data.py). The view encodes four textbook revenue rules:
 #   * revenue is booked on the invoice date, and cancelled orders are never invoiced;
-#   * foreign currencies are converted at the rate of the day the money moved, rounded down to the cent
+#   * foreign currencies are converted at the rate of the day the money moved, rounded down to the cent,
+#     and kept as DECIMAL(18, 2) so every engine returns exact cents rather than floating point
 #     (rates are stored as integers, US dollars per unit x 10,000, so every engine computes them exactly);
 #   * a refund reduces revenue in the month it was paid;
 #   * orders of internal accounts (staff, QA) are excluded.
@@ -18,7 +19,8 @@ tables:
   invoices:
     source: >-
       SELECT o.order_id, o.market, o.invoiced_on,
-             FLOOR(o.amount_cents * fx.usd_rate_e4 / 10000.0) * 0.01 AS amount_usd
+             CAST(CAST(FLOOR(o.amount_cents * fx.usd_rate_e4 / 10000.0) AS DECIMAL(18, 0))
+                  * CAST(0.01 AS DECIMAL(4, 2)) AS DECIMAL(18, 2)) AS amount_usd
       FROM shop.orders o
       JOIN shop.customers c ON c.customer_id = o.customer_id
       JOIN shop.fx_rates fx ON fx.currency = o.currency AND fx.rate_date = o.invoiced_on
@@ -30,7 +32,8 @@ tables:
   refund_payments:
     source: >-
       SELECT r.refund_id, o.market, r.refunded_on,
-             FLOOR(r.amount_cents * fx.usd_rate_e4 / 10000.0) * 0.01 AS amount_usd
+             CAST(CAST(FLOOR(r.amount_cents * fx.usd_rate_e4 / 10000.0) AS DECIMAL(18, 0))
+                  * CAST(0.01 AS DECIMAL(4, 2)) AS DECIMAL(18, 2)) AS amount_usd
       FROM shop.refunds r
       JOIN shop.orders o ON o.order_id = r.order_id
       JOIN shop.customers c ON c.customer_id = o.customer_id
