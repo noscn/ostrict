@@ -2,9 +2,18 @@
 
 [![CI](https://github.com/noscn/ostrict/actions/workflows/ci.yml/badge.svg)](https://github.com/noscn/ostrict/actions/workflows/ci.yml)
 
-**Give AI agents your metric definitions as a tool, not as a guess.** ostrict is a
-semantic layer that turns agreed business definitions into tested, deterministic SQL,
-and serves them to agents over MCP.
+**One definition per metric, so your reports and your AI assistants give the same number.**
+
+Ask the finance spreadsheet, the sales dashboard and an AI assistant what revenue was in March,
+and you often get three answers. Each one was calculated a little differently, and nobody wrote
+the differences down. ostrict writes each definition down once, checks it automatically, and gives
+AI agents the approved calculation as a tool instead of letting them guess.
+
+*Not technical? [ostrict for business teams](https://noscn.github.io/ostrict/) explains what it's
+for and how a team uses it, without code.*
+
+For data teams: ostrict is a semantic layer that turns agreed business definitions into tested,
+deterministic SQL, and serves them to agents over MCP.
 
 An AI agent is good at understanding a question, choosing what to look up, and explaining
 the answer. It should not decide on its own what "revenue in March" means. That is a
