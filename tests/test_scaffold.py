@@ -1,6 +1,7 @@
 """`ostrict scaffold` (v0.4.0 + v0.4.1 hardening): dbt directory, manifest + catalog,
 meta overrides, PII flagging, selection by tag/glob, live DuckDB schema, CLI."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -110,17 +111,21 @@ def test_scaffold_from_duckdb_schema_with_sample_values():
         models="shop.customers,shop.orders,shop.order_items,shop.products",
         sample_values=True,
     )
-    assert res.report.ok, res.report.render()
+    # order_items has several rows per order and no key of its own: the draft asks for one
+    # instead of guessing order_id (a wrong key would pass lint and break joins and counts)
+    assert [(f.code, f.where) for f in res.report.errors] == [("ERR_MISSING_GRAIN_OR_PK", "table order_items")]
+    assert any(n.startswith("table order_items: no primary key found") for n in res.notes)
     view = parse_yaml_view(res.text)
+    assert view.tables["order_items"].primary_key == ()
     assert view.name == "shop" and view.dialect == "duckdb"
     region = next(d for d in view.dimensions if d.name == "region")
     assert region.values == ("APAC", "EU", "US")  # sampled, sorted, grammar-safe (SV-R6.7)
     assert len(view.relationships) == 3  # inferred from *_id naming conventions
     assert {d.name for d in view.dimensions} >= {"orders_order_date", "order_items_order_date"}
     metric_names = {m.name for m in view.metrics}
-    assert {"customers_count", "orders_count", "order_items_count", "products_count"} <= metric_names
+    assert {"customers_count", "orders_count", "products_count"} <= metric_names
+    assert "order_items_count" not in metric_names  # no key to count by
     assert "sum_line_no" not in metric_names and "sum_quantity" in metric_names
-    assert any("guessed primary key" in n for n in res.notes)  # order_items has no conventional key
 
 
 def test_scaffold_cli_end_to_end(tmp_path):
@@ -327,3 +332,152 @@ def test_duckdb_file_is_read_next_to_the_config(tmp_path, monkeypatch):
         from_config({"type": "duckdb", "database": "nope.duckdb"}, db.parent)
     assert not (db.parent / "nope.duckdb").exists() and not (tmp_path / "nope.duckdb").exists()
     assert from_config({"type": "duckdb"}, db.parent).execute("SELECT 1 AS one") == [{"one": 1}]
+
+
+def _fivetran_manifest(root: Path) -> Path:
+    """Package-style models keyed by source_relation + id, declared with dbt_utils tests."""
+
+    def model(name, cols, constraints=None):
+        node = {"resource_type": "model", "name": name, "schema": "pkg", "description": f"{name} model.",
+                "columns": {c: {"name": c, "data_type": t, "description": f"{c}."} for c, t in cols}}
+        if constraints:
+            node["constraints"] = constraints
+        return f"model.pkg.{name}", node
+
+    def combo(model_name, cols):
+        return f"test.pkg.combo_{model_name}", {
+            "resource_type": "test", "attached_node": f"model.pkg.{model_name}",
+            "test_metadata": {"namespace": "dbt_utils", "name": "unique_combination_of_columns",
+                              "kwargs": {"combination_of_columns": cols,
+                                         "model": "{{ get_where_subquery(ref('" + model_name + "')) }}"}},
+        }
+
+    nodes = dict([
+        model("pkg__customers", [("_fivetran_synced", "timestamp"), ("is_deleted", "boolean"),
+                                 ("source_relation", "varchar"), ("customer_id", "integer"),
+                                 ("signup_date", "date"), ("lifetime_spend", "double")]),
+        model("pkg__orders", [("source_relation", "varchar"), ("order_id", "integer"), ("customer_id", "integer"),
+                              ("order_date", "date"), ("amount", "double")]),
+        model("pkg__refunds", [("refund_id", "integer"), ("order_id", "integer"), ("refund_date", "date"),
+                               ("refunded", "double")],
+              constraints=[{"type": "primary_key", "columns": ["refund_id"]}]),
+        model("pkg__notes", [("_fivetran_synced", "timestamp"), ("body", "varchar")]),
+        combo("pkg__customers", ["source_relation", "customer_id"]),
+        combo("pkg__orders", ["source_relation", "order_id"]),
+    ])
+    path = root / "manifest.json"
+    path.write_text(json.dumps({"metadata": {"project_name": "pkg"}, "nodes": nodes}), encoding="utf-8")
+    return path
+
+
+def test_scaffold_reads_composite_keys_and_never_takes_the_first_column(tmp_path):
+    res = scaffold_view(from_dbt=str(_fivetran_manifest(tmp_path)), dialect="duckdb")
+    view = parse_yaml_view(res.text)
+    keys = {name: t.primary_key for name, t in view.tables.items()}
+    assert keys["pkg__customers"] == ("source_relation", "customer_id")  # dbt_utils combination test
+    assert keys["pkg__orders"] == ("source_relation", "order_id")
+    assert keys["pkg__refunds"] == ("refund_id",)  # declared constraint
+    # no key metadata and no <entity>_id: no key, rather than '_fivetran_synced'
+    assert keys["pkg__notes"] == ()
+    assert any(n.startswith("table pkg__notes: no primary key found") for n in res.notes)
+    assert not any("guessed primary key" in n for n in res.notes)
+    # nobody declared relationships: the whole composite key is suggested, never auto-joined
+    assert view.relationships == ()
+    snippet = (
+        "- name: pkg__orders_to_pkg__customers\n#       from: pkg__orders (source_relation, customer_id)\n"
+        "#       to: pkg__customers (source_relation, customer_id)"
+    )
+    assert snippet in res.text
+    assert "to: pkg__orders (source_relation, order_id)" not in res.text  # refunds lack source_relation
+    # pasted as suggested, the join is accepted and orders reach the customers' dimensions
+    raw = yaml.safe_load(res.text)
+    raw["relationships"] = [{"name": "pkg__orders_to_pkg__customers",
+                             "from": "pkg__orders (source_relation, customer_id)",
+                             "to": "pkg__customers (source_relation, customer_id)"}]
+    joined = parse_yaml_view(yaml.safe_dump(raw, sort_keys=False))
+    assert [r.child_columns for r in joined.relationships] == [("source_relation", "customer_id")]
+    assert not [f for f in lint(joined).errors if "pkg__orders" in f.where or "pkg__customers" in f.where]
+
+
+def test_scaffold_reads_model_level_tests_and_constraints_from_yml(tmp_path):
+    (tmp_path / "models").mkdir()
+    (tmp_path / "dbt_project.yml").write_text("name: pkg\nmodel-paths: [models]\n", encoding="utf-8")
+    (tmp_path / "models" / "schema.yml").write_text(yaml.safe_dump({"version": 2, "models": [
+        {"name": "pkg__customers",
+         "data_tests": [{"dbt_utils.unique_combination_of_columns": {
+             "arguments": {"combination_of_columns": ["source_relation", "customer_id"]}}}],
+         "columns": [{"name": "source_relation"}, {"name": "customer_id"}, {"name": "signup_date"}]},
+        {"name": "pkg__refunds", "constraints": [{"type": "primary_key", "columns": ["refund_id"]}],
+         "columns": [{"name": "refund_id"}, {"name": "refunded"}]},
+        {"name": "pkg__events",
+         "columns": [{"name": "event_id", "constraints": [{"type": "primary_key"}]}, {"name": "event_date"}]},
+    ]}), encoding="utf-8")
+    view = parse_yaml_view(scaffold_view(from_dbt=str(tmp_path), dialect="duckdb").text)
+    assert view.tables["pkg__customers"].primary_key == ("source_relation", "customer_id")
+    assert view.tables["pkg__refunds"].primary_key == ("refund_id",)
+    assert view.tables["pkg__events"].primary_key == ("event_id",)
+
+
+def test_guess_primary_key_reads_package_entity_names():
+    from ostrict.scaffold.generator import guess_primary_key
+
+    assert guess_primary_key("shopify__customers", ["is_deleted", "customer_id"]) == (["customer_id"], None)
+    assert guess_primary_key("deals", ["deal_id"]) == (["deal_id"], None)
+    pk, note = guess_primary_key("order_items", ["order_id", "line_no"])
+    assert pk == [] and note.startswith("no primary key found")
+
+
+def test_bare_email_is_denied_and_prefixed_names_are_checked():
+    assert "email" in DEFAULT_SECURITY_DENY
+    a = TableDraft(name="contacts", source="s.contacts", primary_key=["contact_id"],
+                   columns=[ColumnDraft("contact_id", "INT64"), ColumnDraft("email", "STRING"),
+                            ColumnDraft("region", "STRING")])
+    b = TableDraft(name="leads", source="s.leads", primary_key=["lead_id"],
+                   columns=[ColumnDraft("lead_id", "INT64"), ColumnDraft("region", "STRING"),
+                            ColumnDraft("contact_id", "INT64")])
+    res = generate([a, b], name="crm", origin="unit")
+    body = "\n".join(ln for ln in res.text.splitlines() if not ln.startswith("#"))
+    assert "email" not in body
+    # a custom pattern that only the prefixed name matches still drops the column
+    res = generate([a, b], name="crm", origin="unit", lint_config=LintConfig(security_deny=("*s_region",)))
+    names = {d.name for d in parse_yaml_view(res.text).dimensions}
+    assert "contacts_region" not in names and "leads_region" not in names
+    assert any("its view name 'contacts_region' matches the security deny-list" in n for n in res.notes)
+
+
+def test_too_many_models_names_the_marts(tmp_path):
+    import pytest
+
+    from ostrict.models.errors import CompilerError
+
+    nodes = {f"model.p.{n}": {"resource_type": "model", "name": n, "schema": "s", "columns": {}}
+             for n in [f"stg_t{i}" for i in range(9)] + ["orders", "customers"]}
+    (tmp_path / "manifest.json").write_text(json.dumps({"metadata": {}, "nodes": nodes}), encoding="utf-8")
+    with pytest.raises(CompilerError, match="models outside staging/intermediate: customers, orders"):
+        scaffold_view(from_dbt=str(tmp_path / "manifest.json"))
+
+
+def test_composite_key_keeps_its_dimensions_and_surrogate_keys_get_no_join():
+    daily = TableDraft(name="pkg__daily", source="s.daily", primary_key=["source_relation", "repository", "day"],
+                       columns=[ColumnDraft("source_relation", "STRING"), ColumnDraft("repository", "STRING"),
+                                ColumnDraft("day", "DATE"), ColumnDraft("issues_opened", "INT64")])
+    orders = TableDraft(name="pkg__orders", source="s.orders", primary_key=["orders_unique_key"],
+                        columns=[ColumnDraft("orders_unique_key", "STRING"), ColumnDraft("order_id", "INT64"),
+                                 ColumnDraft("order_date", "DATE")])
+    lines = TableDraft(name="pkg__order_lines", source="s.lines", primary_key=["line_key"],
+                       columns=[ColumnDraft("line_key", "STRING"), ColumnDraft("order_id", "INT64"),
+                                ColumnDraft("quantity", "INT64")])
+    res = generate([daily, orders, lines], name="pkg", origin="unit")
+    dims = {d.name for d in parse_yaml_view(res.text).dimensions}
+    assert {"day", "repository"} <= dims  # non-ID parts of a composite key stay queryable
+    # order_id holds the order number, not the surrogate hash that keys pkg__orders
+    assert "to: pkg__orders (orders_unique_key)" not in res.text
+
+
+def test_no_sample_sum_for_identifiers_averages_and_ratios():
+    from ostrict.scaffold.generator import _skip_sum
+
+    for name in ("issue_number", "order_number", "number", "avg_order_value", "discount_rate", "margin_pct"):
+        assert _skip_sum(name), name
+    for name in ("number_of_comments", "count_orders", "total_price", "amount"):
+        assert not _skip_sum(name), name

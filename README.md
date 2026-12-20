@@ -204,7 +204,8 @@ a gateway, a shared host), authentication, transport security and tenant
 isolation are yours to provide — nothing here does that for you.
 
 The deny-list (`lint: security_deny`) refuses matching columns as dimensions
-or facts, including when a table's SELECT `source:` renames them. Credentials
+or facts, including when a table's SELECT `source:` renames them. By default
+it covers email columns (`email`, `*_email`) and a few access-control names. Credentials
 and government identifiers (`password`, `*token`, `api_key`, `ssn`, `passport`,
 …) are always denied; only `security_allowlist` lets one through.
 

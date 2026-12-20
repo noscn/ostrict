@@ -102,6 +102,18 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
             for m in doc.get("models") or []:
                 meta = _blank(str(m["name"]), text(m.get("description")))
                 meta["tags"] = list((m.get("config") or {}).get("tags") or m.get("tags") or [])
+                for item in m.get("tests") or m.get("data_tests") or []:
+                    if isinstance(item, dict):
+                        for name, cfg in item.items():
+                            if str(name).rpartition(".")[2] == "unique_combination_of_columns":
+                                cfg = cfg or {}
+                                combo = cfg.get("combination_of_columns") or (cfg.get("arguments") or {}).get(
+                                    "combination_of_columns"
+                                )
+                                if isinstance(combo, list) and combo:
+                                    meta["combos"].append([str(c) for c in combo])
+                yml_cols = {str(c["name"]): c for c in m.get("columns") or []}
+                meta["pk_constraint"] = _pk_constraint(m.get("constraints"), yml_cols)
                 for c in m.get("columns") or []:
                     cname = str(c["name"])
                     meta["columns"].append(
@@ -174,6 +186,7 @@ def _from_manifest(path: Path) -> tuple[list[dict], str]:
                     meta=c.get("meta") if isinstance(c.get("meta"), dict) else None,
                 )
             )
+        meta["pk_constraint"] = _pk_constraint(node.get("constraints"), node.get("columns") or {})
         metas[meta["name"]] = meta
 
     for node in nodes.values():
@@ -185,6 +198,11 @@ def _from_manifest(path: Path) -> tuple[list[dict], str]:
         ref = _REF.search(str(kwargs.get("model") or ""))
         model = attached.rpartition(".")[2] if attached else (ref.group(1) if ref else "")
         meta = metas.get(model)
+        if meta is not None and tm.get("name") == "unique_combination_of_columns":
+            combo = kwargs.get("combination_of_columns")
+            if isinstance(combo, list) and combo:
+                meta["combos"].append([str(c) for c in combo])
+            continue
         col = kwargs.get("column_name")
         if meta is None or not col:
             continue
@@ -245,8 +263,38 @@ def _render_docs(text: str, docs: dict[str, str]) -> str:
 
 def _blank(name: str, description: str) -> dict:
     return {"name": name, "description": description, "source": name, "tags": [],
-            "columns": [], "uniques": [], "rels": [], "colvalues": {}, "partition": None,
-            "catalog": None}
+            "columns": [], "uniques": [], "combos": [], "pk_constraint": None, "rels": [],
+            "colvalues": {}, "partition": None, "catalog": None}
+
+
+def _pk_constraint(constraints, columns: dict) -> list[str] | None:
+    """A declared primary-key constraint (dbt model contracts), model- or column-level."""
+    for c in constraints or []:
+        if isinstance(c, dict) and c.get("type") == "primary_key" and c.get("columns"):
+            return [str(x) for x in c["columns"]]
+    for name, col in columns.items():
+        for c in (col or {}).get("constraints") or []:
+            if isinstance(c, dict) and c.get("type") == "primary_key":
+                return [str((col or {}).get("name") or name)]
+    return None
+
+
+def _primary_key(meta: dict, order: dict[str, int]) -> tuple[list[str], str | None]:
+    """The model's key, from what the project declares; a name-convention guess is the last resort.
+
+    A declared primary-key constraint wins, then a column with a ``unique`` test, then the
+    smallest ``unique_combination_of_columns`` (dbt_utils), whose columns all exist.
+    """
+    pk = meta["pk_constraint"]
+    if pk and all(c in order for c in pk):
+        return list(pk), None
+    uniques = sorted((u for u in set(meta["uniques"]) if u in order), key=order.__getitem__)
+    if uniques:
+        return [uniques[0]], None
+    combos = [c for c in meta["combos"] if all(x in order for x in c)]
+    if combos:
+        return list(min(combos, key=len)), None
+    return guess_primary_key(meta["name"], list(order))
 
 
 def _reconcile(meta: dict) -> list[str]:
@@ -274,13 +322,21 @@ def _reconcile(meta: dict) -> list[str]:
     return notes
 
 
+def _marts_hint(metas: list[dict]) -> str:
+    marts = sorted(m["name"] for m in metas if not m["name"].startswith(_LAYER_PREFIXES))
+    if not marts or len(marts) == len(metas):
+        return ""
+    shown = ", ".join(marts[:12]) + (f", ... ({len(marts)} in all)" if len(marts) > 12 else "")
+    return f"; models outside staging/intermediate: {shown}"
+
+
 def _select(metas: list[dict], selected: list[str] | None, origin: str) -> list[dict]:
     if not selected:
         if len(metas) > MAX_UNFILTERED_MODELS:
             raise CompilerError(
                 ERR_PARSE,
                 f"{origin}: {len(metas)} models in the project; pass --models to pick the view's "
-                f"tables (SV-R2.5 caps a view at {MAX_UNFILTERED_MODELS})",
+                f"tables (SV-R2.5 caps a view at {MAX_UNFILTERED_MODELS})" + _marts_hint(metas),
             )
         return metas
     names = {m["name"]: m for m in metas}
@@ -330,13 +386,9 @@ def _assemble(metas: list[dict], selected: list[str] | None, origin: str) -> lis
             if c.name in m["colvalues"]:
                 c.values = m["colvalues"][c.name]
         order = {c.name: i for i, c in enumerate(m["columns"])}
-        uniques = sorted((u for u in set(m["uniques"]) if u in order), key=order.__getitem__)
-        if uniques:
-            pk = [uniques[0]]
-        else:
-            pk, note = guess_primary_key(m["name"], [c.name for c in m["columns"]])
-            if note:
-                notes.append(note)
+        pk, note = _primary_key(m, order)
+        if note:
+            notes.append(note)
         rels = [r for r in m["rels"] if r.parent in chosen and r.column in order]
         for r in m["rels"]:
             if r.parent not in chosen:

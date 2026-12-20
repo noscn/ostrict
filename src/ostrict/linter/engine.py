@@ -14,6 +14,8 @@ from ..models.errors import CompilerError, LintFinding, Severity
 from . import rules_governance, rules_logic, rules_structure
 
 DEFAULT_SECURITY_DENY = (
+    "email",
+    "emails",
     "*_email",
     "*_emails",
     "hrbps",

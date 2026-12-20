@@ -171,7 +171,9 @@ ostrict scaffold --connector config.duckdb.yml --models shop.orders,shop.custome
 ```
 
 dbt mode reads `manifest.json` or the project directory — descriptions,
-`unique` tests as primary keys, `relationships` tests as joins,
+primary keys from a declared `primary_key` constraint, a `unique` test or a
+`dbt_utils.unique_combination_of_columns` test (a composite key such as
+`source_relation` + `customer_id`), `relationships` tests as joins,
 `accepted_values` tests as `Values:` enumerations, `partition_by` as a
 conservative partition hint, and real column types from dbt's `catalog.json`
 (auto-discovered, or `--catalog`) — never touching the warehouse. The catalog
@@ -181,7 +183,11 @@ documented is added, each with a note. `{{ doc("...") }}` descriptions are
 resolved from the project's docs blocks, and the `arguments:` form of
 `relationships` and `accepted_values` tests (dbt 1.10+) is read too. Without
 `--models`, a project whose staging or intermediate models (`stg_*`, `int_*`,
-`base_*`) came along gets a note naming the marts to pick. A walkthrough on a
+`base_*`) came along gets a note naming the marts to pick. A model with no key
+metadata and no `<entity>_id` or `id` column gets no primary key and a note,
+rather than a guess: lint then asks for one. When the project declares no
+`relationships` tests (common in packages), joins are suggested from matching
+key names in the draft's header, never added on their own. A walkthrough on a
 public sample project is in [Coming from dbt](FROM_DBT.md). `--models`
 takes names, globs (`int_dw_*`) and dbt tags (`tag:core`); `--config` applies
 your lint config (deny-list, allow-list, exemptions) at generation time; the
@@ -196,8 +202,8 @@ and from business-code keys named after their table (`SELLERCODE`,
 `PRIMARY KEY` falls back to the naming guess, and joins come from the declared
 `FOREIGN KEY`s whenever the selected tables have any);
 `--sample-values` additionally runs a bounded `SELECT DISTINCT … LIMIT 21`
-per text column. Every keyed table gets a `COUNT` metric; sequence, code,
-flag, status and type columns get no sample `SUM`; columns that merely look
+per text column. Every keyed table gets a `COUNT` metric; sequence, number,
+code, flag, status and type columns, averages and ratios get no sample `SUM`; columns that merely look
 like personal data (names, addresses, birth dates, masked contacts, plates)
 are kept but flagged `TODO(PII-check)`; credentials and government IDs are
 never drafted. The draft is linted at generation time and its header says how
@@ -304,6 +310,10 @@ Design departures from the original blueprint, with reasons, are in
 
 `scripts/demo_gif.py` redraws `docs/demo.gif` from the output of `ostrict demo`, so the GIF
 never shows numbers the demo did not print.
+
+`scripts/dbt_corpus.py` runs `ostrict scaffold --from-dbt` over pinned public dbt projects
+(built on DuckDB with dbt-duckdb), then lints each draft, checks every drafted column exists,
+and runs every metric. It needs the network and dbt, so it is not part of the test suite.
 
 ## Renamed from strict-semantic-mcp
 
