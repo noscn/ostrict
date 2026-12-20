@@ -88,9 +88,12 @@ PII_SUSPECT = ("*email*", "*phone*", "*mobile*", "firstname", "lastname", "first
                "*card_number", "*bank_acc*", "*bankacc*", "bank_no", "*_bank_no", "bank_number",
                "*_bank_number", "iban", "passport*", "ssn")
 # numeric columns whose SUM means nothing: sequences, codes, flags, statuses and types
-_SKIP_SUM_SUFFIXES = ("_no", "_num", "_code", "code", "flag", "status", "type", "_yn", "gender")
-_SKIP_SUM_PREFIXES = ("is_", "has_")
-_SKIP_SUM_NAMES = {"sequence", "version", "rank", "status_code", "yn"}
+# no sample SUM for identifiers, flags, averages and ratios: adding them up means nothing
+# (order_number, avg_order_value); number_of_orders and count_* still get one
+_SKIP_SUM_SUFFIXES = ("_no", "_num", "_number", "_code", "code", "flag", "status", "type", "_yn", "gender",
+                      "_avg", "_average", "_pct", "_percent", "_percentage", "_rate", "_ratio")
+_SKIP_SUM_PREFIXES = ("is_", "has_", "avg_", "average_", "mean_")
+_SKIP_SUM_NAMES = {"sequence", "version", "rank", "status_code", "yn", "number"}
 _DEV_SCHEMA_PREFIXES = ("dev_", "sandbox_", "staging_")
 _MAX_CANDIDATE_JOINS = 20
 
@@ -216,14 +219,30 @@ def _meta_semantic(col: ColumnDraft) -> dict:
     return override if isinstance(override, dict) else {}
 
 
+def _entity_names(table: str) -> list[str]:
+    """customers -> customer; shopify__customers -> shopify__customer, customer (dbt's
+    ``package__entity`` naming)."""
+    out = [_singular(table)]
+    tail = table.rsplit("__", 1)[-1]
+    if tail != table:
+        out.append(_singular(tail))
+    return out
+
+
 def guess_primary_key(table: str, columns: list[str]) -> tuple[list[str], str | None]:
-    """Name-convention PK guess for sources without key metadata; a note means low confidence."""
-    for cand in (f"{_singular(table)}_id", "id"):
+    """Name-convention PK guess for sources without key metadata.
+
+    Only ``<entity>_id`` and ``id`` count. Without one the table gets no key and a note:
+    a wrong key (the first column, say ``order_id`` on an order-lines table) passes lint
+    and makes joins and counts wrong, so the draft asks instead of guessing.
+    """
+    for cand in (*(f"{e}_id" for e in _entity_names(table)), "id"):
         if cand in columns:
             return [cand], None
-    if columns:
-        return [columns[0]], f"no key metadata; guessed primary key '{columns[0]}' — fix it before trusting joins"
-    return [], "no columns found to guess a primary key from"
+    return [], (
+        "no primary key found (no key metadata and no '<entity>_id' or 'id' column); set "
+        "primary_key, or list the table under lint no_pk_tables if it has no key"
+    )
 
 
 def _sentence(text: str, fallback: str) -> str:
@@ -293,7 +312,13 @@ def generate(
         notes += [f"table {t.name}: {n}" for n in t.notes]
 
     # ---- pass 1: classify columns ------------------------------------------
-    key_cols = {t.name: set(t.primary_key) for t in tables}
+    # keys are plumbing; in a composite key only the ID-shaped parts are (a daily table keyed
+    # by source + repository + day keeps day and repository as dimensions)
+    key_cols = {
+        t.name: set(t.primary_key) if len(t.primary_key) == 1
+        else {k for k in t.primary_key if k.lower() == "id" or _fk_base(k)}
+        for t in tables
+    }
     for t in tables:
         for r in t.relationships:  # every relationship column is plumbing, kept or not
             key_cols[t.name].add(r.column)
@@ -392,6 +417,14 @@ def generate(
                 for c in candidates if c["kind"] == "fact" and not c["skip_sum"]]
     exposed += [(t.name, f"{t.name}_count") for t in tables if t.primary_key]
     names = dedupe(exposed)
+    blocked = {k for k, n in names.items() if n != k[1] and _denied(n, cfg)}
+    if blocked:
+        candidates = [c for c in candidates if (c["table"].name, c["column"].name) not in blocked]
+        for table, col in sorted(blocked):
+            notes.append(
+                f"column {table}.{col} dropped: its view name '{names[(table, col)]}' matches the "
+                "security deny-list (SV-R6.2); allow-list it in lint config if it is genuinely safe"
+            )
     renamed = sorted(f"'{b}' -> '{n}'" for (_, b), n in names.items()
                      if n != b and not b.startswith("sum_") and not b.endswith("_count"))
     if renamed:
@@ -435,17 +468,30 @@ def generate(
     # name-matched foreign keys nobody declared: paste-ready suggestions, never auto-joins
     candidate_joins = []
     for t in tables:
+        t_cols = {c.name for c in t.columns}
         for c in t.columns:
             base = _fk_base(c.name)
             if not base:
                 continue
             for p in tables:
-                if p is t or (t.name, p.name) in declared_pairs or len(p.primary_key) != 1:
+                if p is t or (t.name, p.name) in declared_pairs or not p.primary_key:
                     continue
-                if p.name.lower() == base.lower() or _singular(p.name).lower() == base.lower():
+                if base.lower() not in {e.lower() for e in _entity_names(p.name)}:
+                    continue
+                if len(p.primary_key) == 1:  # memberId -> member (id), customer_id -> customers
+                    if p.primary_key[0].lower() not in ("id", c.name.lower()):
+                        continue  # a surrogate key (orders_unique_key) is not what order_id holds
                     candidate_joins.append(
                         f"- name: {t.name}_to_{p.name}\n  from: {t.name} ({c.name})\n"
                         f"  to: {p.name} ({p.primary_key[0]})"
+                    )
+                    continue
+                # a composite key (source_relation + customer_id): the child must carry all of
+                # it under the same names; a partial-key join would fan out
+                if c.name in p.primary_key and set(p.primary_key) <= t_cols:
+                    cols = ", ".join(p.primary_key)
+                    candidate_joins.append(
+                        f"- name: {t.name}_to_{p.name}\n  from: {t.name} ({cols})\n  to: {p.name} ({cols})"
                     )
     # business-code keys (SELLERCODE, CUSTOMERNO) shared with the table they name; when that
     # table is keyed by a surrogate ID instead, the snippet says which key to declare first

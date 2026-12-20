@@ -132,6 +132,23 @@ instead of a number.
 For your own warehouse, swap the connector for yours (see [Engines](REFERENCE.md) in the reference)
 and use a read-only account.
 
+## Projects without relationships tests
+
+Many dbt packages (Fivetran's, for example) test their keys but declare no `relationships`
+tests. The scaffold still reads the keys, composite ones included, but it won't join tables on
+its own: each table comes out alone, and lint refuses the view until they connect. The draft's
+header suggests the joins it found by matching key names, for example
+
+```yaml
+#     - name: shopify__orders_to_shopify__customers
+#       from: shopify__orders (source_relation, customer_id)
+#       to: shopify__customers (source_relation, customer_id)
+```
+
+Check that each one is right, then paste it under `relationships:`. Pick marts that actually join:
+a view whose tables don't connect refuses every metric, and lint tells you which ones to split out.
+`scripts/dbt_corpus.py` runs this whole path on a few public packages.
+
 ## What the scaffold can't do for you
 
 - **Choose the rules.** Which rows count, which date a number is booked on, which currency or rate

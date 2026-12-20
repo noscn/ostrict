@@ -545,3 +545,38 @@ Found by running `ostrict scaffold --from-dbt` on dbt Labs' public
     build and document it in dbt, draft the view, read the notes, add the one
     rule only the business can decide (what counts as revenue), and query it
     through an agent.
+
+# v0.8.3 — drafting from dbt packages
+
+Found by running the dbt scaffold on five public dbt projects (dbt Labs' jaffle shop and
+Fivetran's Stripe, Shopify, HubSpot and GitHub packages, all Apache 2.0) built on DuckDB, up to
+running every drafted metric. `scripts/dbt_corpus.py` repeats the run.
+
+68. **Composite and declared keys are read.** The Fivetran packages key their models with
+    `dbt_utils.unique_combination_of_columns` (`source_relation` + `customer_id`), which the
+    scaffold ignored. It now reads that test, and dbt's `primary_key` constraints, at model or
+    column level, from the manifest and from the project's yml.
+69. **No key is better than a wrong one.** Without key metadata the scaffold took the first column
+    as the key, which on these packages meant `_fivetran_synced` or `is_deleted`, and on the
+    repository's own example an order-lines table keyed by `order_id`. A wrong key passes lint
+    and makes joins and counts wrong. The guess now accepts only `<entity>_id` (also after a
+    package prefix: `shopify__customers` -> `customer_id`) or `id`; otherwise the table gets no
+    key and a note, and lint asks for one.
+70. **Joins are suggested for composite keys and package names.** When nothing is declared, the
+    draft's header suggests joins on a parent's whole key, composite ones included, and matches
+    `customer_id` to `shopify__customers`. A key column that doesn't hold what the parent is keyed
+    by (`order_id` against a surrogate `orders_unique_key`) is no longer suggested. Pasting the one
+    suggested join made each of the three multi-table selections lint-clean, and every drafted
+    metric ran.
+71. **A composite key keeps its dimensions.** Every key column was treated as join plumbing, so a
+    daily table keyed by source, repository and day lost its date. Only the ID-shaped parts of a
+    composite key are left out now.
+72. **No sample SUM for identifiers, averages and ratios.** `order_number`, `issue_number`,
+    `avg_order_value` or `discount_rate` got a `SUM` metric; adding them up means nothing. They
+    stay facts.
+73. **A bare `email` column is denied by default.** The default deny-list covered `customer_email`
+    but not `email`. **Behaviour change:** a view that exposes a column named `email` (or `emails`)
+    now fails lint; allow-list it if that is intended. The scaffold also drops a column whose
+    prefixed view name (`contacts_email`) matches the deny-list.
+74. **Too many models: the error names the marts.** A project over the ten-model cap now lists
+    the models outside staging and intermediate to pass to `--models`.
