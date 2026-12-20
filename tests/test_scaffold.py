@@ -189,3 +189,141 @@ def test_scaffold_suggests_joins_on_business_code_keys():
     assert "from: APP_ORDER (SELLERCODE)" in res.text and "to: APP_SELLER (SELLERCODE)" in res.text
     assert "from: APP_ORDER (CUSTOMERNO)" in res.text and "to: APP_CUSTOMER (CUSTOMERNO)" in res.text
     assert "first set APP_SELLER.primary_key: [SELLERCODE]" in res.text  # surrogate ID today
+
+
+# ---- v0.8.2: the draft follows the built model, dbt doc blocks, newer test syntax ----
+
+
+def _dbt_project(root: Path, *, with_staging: bool = False) -> Path:
+    """A small dbt project whose yml drifted from the built model, as real ones do."""
+    (root / "models").mkdir(parents=True)
+    (root / "target").mkdir()
+    (root / "dbt_project.yml").write_text("name: shop\nmodel-paths: [models]\n", encoding="utf-8")
+    (root / "models" / "docs.md").write_text(
+        "{% docs order_status %}\nAn order is in one of these states:\n\n"
+        "| status | meaning |\n|---|---|\n| open | not shipped |\n| done | delivered |\n{% enddocs %}\n",
+        encoding="utf-8",
+    )
+    models = """
+models:
+  - name: customers
+    description: '{{ doc("missing_block") }}One row per customer.'
+    columns:
+      - name: customer_id
+        data_tests: [unique]
+      - name: lifetime_total
+        description: Documented, but the model renamed it.
+  - name: orders
+    columns:
+      - name: order_id
+        data_tests: [unique]
+      - name: customer_id
+        data_tests:
+          - relationships:
+              arguments: {to: "ref('customers')", field: customer_id}
+      - name: status
+        description: '{{ doc("order_status") }}'
+        data_tests:
+          - accepted_values:
+              arguments: {values: [open, done]}
+      - name: bank_transfer_amount
+        description: Paid by bank transfer.
+      - name: bank_account_no
+        description: Where refunds go.
+"""
+    if with_staging:
+        models += """
+  - name: stg_orders
+    columns:
+      - name: order_id
+        data_tests: [unique]
+"""
+    (root / "models" / "schema.yml").write_text(models, encoding="utf-8")
+    for name in ("customers", "orders", "stg_orders"):
+        (root / "models" / f"{name}.sql").write_text("select 1", encoding="utf-8")
+    catalog = {"nodes": {
+        "model.shop.customers": {"columns": {
+            "customer_id": {"name": "customer_id", "type": "INTEGER"},
+            "signup_date": {"name": "signup_date", "type": "DATE"},
+            "customer_value": {"name": "customer_value", "type": "DECIMAL(18,2)"},
+        }},
+        "model.shop.orders": {"columns": {
+            "order_id": {"name": "order_id", "type": "INTEGER"},
+            "customer_id": {"name": "customer_id", "type": "INTEGER"},
+            "ordered_at": {"name": "ordered_at", "type": "DATE"},
+            "status": {"name": "status", "type": "VARCHAR"},
+            "bank_transfer_amount": {"name": "bank_transfer_amount", "type": "DECIMAL(18,2)"},
+            "bank_account_no": {"name": "bank_account_no", "type": "VARCHAR"},
+        }},
+        "model.shop.stg_orders": {"columns": {"order_id": {"name": "order_id", "type": "INTEGER"}}},
+    }}
+    import json
+    (root / "target" / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+    return root
+
+
+def test_scaffold_follows_the_built_model_not_stale_docs(tmp_path):
+    res = scaffold_view(from_dbt=str(_dbt_project(tmp_path)), models="customers,orders", dialect="duckdb")
+    view = parse_yaml_view(res.text)
+    names = {d.name for d in view.dimensions} | {f.name for f in view.facts}
+    # documented but not built: left out of the draft, with a note saying so
+    assert "lifetime_total" not in names
+    assert any("lifetime_total" in n and "not in the built model" in n for n in res.notes)
+    # built but undocumented: drafted from catalog.json, typed, with a note
+    assert {"customer_value", "signup_date"} <= names | {m.name for m in view.metrics} | {
+        d.name for d in view.dimensions}
+    assert any("customer_value" in n and "no dbt docs" in n for n in res.notes)
+    assert next(d for d in view.dimensions if d.name == "signup_date").time_type == "date"
+
+
+def test_scaffold_reads_doc_blocks_and_new_test_syntax(tmp_path):
+    res = scaffold_view(from_dbt=str(_dbt_project(tmp_path)), models="customers,orders", dialect="duckdb")
+    view = parse_yaml_view(res.text)
+    assert "{{" not in res.text and "doc(" not in res.text  # Jinja resolved or dropped, never pasted
+    status = next(d for d in view.dimensions if d.name == "status")
+    # the doc block's prose is kept, its markdown table is not flattened into the comment
+    assert status.comment.startswith("An order is in one of these states.")
+    assert "|" not in status.comment and status.values == ("open", "done")  # arguments: {values: ...}
+    assert [r.name for r in view.relationships] == ["orders_to_customers"]  # arguments: {to, field}
+    assert view.tables["customers"].comment.startswith("One row per customer.")
+
+
+def test_scaffold_pii_flags_bank_accounts_not_bank_transfers(tmp_path):
+    res = scaffold_view(from_dbt=str(_dbt_project(tmp_path)), models="customers,orders", dialect="duckdb")
+    pii = " ".join(n for n in res.notes if "PII" in n)
+    assert "bank_account_no" in pii and "bank_transfer_amount" not in pii
+
+
+def test_scaffold_points_at_the_marts_when_staging_comes_along(tmp_path):
+    root = _dbt_project(tmp_path, with_staging=True)
+    res = scaffold_view(from_dbt=str(root), dialect="duckdb")
+    assert res.notes[0].startswith("1 staging/intermediate model(s) were included (stg_orders)")
+    assert "--models customers,orders" in res.notes[0]
+    picked = scaffold_view(from_dbt=str(root), models="customers,orders", dialect="duckdb")
+    assert not any("staging/intermediate" in n for n in picked.notes)
+
+
+def test_generator_cuts_long_descriptions_at_a_sentence():
+    from ostrict.scaffold.generator import _sentence
+
+    text = "First sentence explains the column well enough for anyone. " + "More detail " * 30
+    out = _sentence(text, "x")
+    assert out == "First sentence explains the column well enough for anyone."
+    assert _sentence("word " * 60, "x").endswith("word...")
+
+
+def test_duckdb_file_is_read_next_to_the_config(tmp_path, monkeypatch):
+    import duckdb
+    import pytest
+
+    db = tmp_path / "cfg" / "shop.duckdb"
+    db.parent.mkdir()
+    duckdb.connect(str(db)).execute("CREATE TABLE t AS SELECT 42 AS x").close()
+    monkeypatch.chdir(tmp_path)  # the process runs somewhere else, as an MCP client starts it
+    con = from_config({"type": "duckdb", "database": "shop.duckdb"}, db.parent)
+    assert con.execute("SELECT x FROM t") == [{"x": 42}]
+    # a missing file is an error, not a silently created empty database
+    with pytest.raises(ValueError, match="duckdb database not found"):
+        from_config({"type": "duckdb", "database": "nope.duckdb"}, db.parent)
+    assert not (db.parent / "nope.duckdb").exists() and not (tmp_path / "nope.duckdb").exists()
+    assert from_config({"type": "duckdb"}, db.parent).execute("SELECT 1 AS one") == [{"one": 1}]

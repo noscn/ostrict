@@ -70,7 +70,8 @@ ostrict is for the cases in between:
 - **Nothing to deploy beyond a Python package.** The MCP server is a single process. There is
   no service to run, and no data is copied or materialized.
 - **No lock-in.** Views export to and import from the OSI format (Open Semantic Interchange,
-  now Apache Ossie), and `ostrict scaffold --from-dbt` drafts a view from a dbt project.
+  now Apache Ossie), and `ostrict scaffold --from-dbt` drafts a view from a dbt project
+  ([Coming from dbt](https://github.com/noscn/ostrict/blob/main/docs/FROM_DBT.md)).
 
 **Status:** young, with one maintainer. See [Engines](#engines) for what is tested where.
 
@@ -190,6 +191,7 @@ single HTML file. It is read-only; the YAML in Git stays the source of truth.
 ## Documentation
 
 - [Reference](https://github.com/noscn/ostrict/blob/main/docs/REFERENCE.md): connectors, writing and drafting views, querying, OSI, layout.
+- [Coming from dbt](https://github.com/noscn/ostrict/blob/main/docs/FROM_DBT.md): draft a view from your dbt project, add the rules only you can decide, connect an agent.
 - [User guide](https://github.com/noscn/ostrict/blob/main/docs/USER_GUIDE.md): asking questions through an agent, without writing SQL.
 - [OSI mapping](https://github.com/noscn/ostrict/blob/main/docs/osi-mapping.md): how a view maps to the Open Semantic Interchange format.
 - [Revisions](https://github.com/noscn/ostrict/blob/main/docs/REVISIONS.md): design decisions and changes, with reasons.

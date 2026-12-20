@@ -174,7 +174,15 @@ dbt mode reads `manifest.json` or the project directory — descriptions,
 `unique` tests as primary keys, `relationships` tests as joins,
 `accepted_values` tests as `Values:` enumerations, `partition_by` as a
 conservative partition hint, and real column types from dbt's `catalog.json`
-(auto-discovered, or `--catalog`) — never touching the warehouse. `--models`
+(auto-discovered, or `--catalog`) — never touching the warehouse. The catalog
+is also the list of columns each model really has: a column documented in the
+yml but missing from the built model is left out, and a built column nobody
+documented is added, each with a note. `{{ doc("...") }}` descriptions are
+resolved from the project's docs blocks, and the `arguments:` form of
+`relationships` and `accepted_values` tests (dbt 1.10+) is read too. Without
+`--models`, a project whose staging or intermediate models (`stg_*`, `int_*`,
+`base_*`) came along gets a note naming the marts to pick. A walkthrough on a
+public sample project is in [Coming from dbt](FROM_DBT.md). `--models`
 takes names, globs (`int_dw_*`) and dbt tags (`tag:core`); `--config` applies
 your lint config (deny-list, allow-list, exemptions) at generation time; the
 opt-in `--infer-types` drafts untyped `*At`/`*_at`/`*Date` columns as time

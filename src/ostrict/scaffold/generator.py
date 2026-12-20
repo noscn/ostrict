@@ -85,7 +85,8 @@ _SAMPLE_CAP = 15  # SV-R6.7: declare Values: only for genuinely low-cardinality 
 PII_SUSPECT = ("*email*", "*phone*", "*mobile*", "firstname", "lastname", "first_name", "last_name",
                "*fullname", "*full_name", "*_name", "*membername", "*customername", "*username",
                "*address*", "*birth*", "dob", "*_dob", "*plate*", "*_mask", "*cardno", "*card_no",
-               "*card_number", "bank*", "iban", "passport*", "ssn")
+               "*card_number", "*bank_acc*", "*bankacc*", "bank_no", "*_bank_no", "bank_number",
+               "*_bank_number", "iban", "passport*", "ssn")
 # numeric columns whose SUM means nothing: sequences, codes, flags, statuses and types
 _SKIP_SUM_SUFFIXES = ("_no", "_num", "_code", "code", "flag", "status", "type", "_yn", "gender")
 _SKIP_SUM_PREFIXES = ("is_", "has_")
@@ -226,12 +227,19 @@ def guess_primary_key(table: str, columns: list[str]) -> tuple[list[str], str | 
 
 
 def _sentence(text: str, fallback: str) -> str:
-    """One trimmed sentence ending in a period; the fallback is used for empty metadata."""
-    body = " ".join((text or "").split()).strip()
+    """One trimmed sentence ending in a period; the fallback is used for empty metadata.
+
+    Markdown tables and headings (common in dbt doc blocks) are dropped rather than
+    flattened into one line, and a long text is cut at a sentence or word boundary.
+    """
+    lines = [ln for ln in (text or "").splitlines() if not ln.lstrip().startswith(("|", "#"))]
+    body = " ".join(" ".join(lines).split()).strip().rstrip(":").rstrip()
     if not body:
         body = fallback
     if len(body) > 200:
-        body = body[:197].rstrip() + "..."
+        cut = body[:200]
+        end = cut.rfind(". ")
+        body = cut[: end + 1] if end >= 40 else cut[: cut.rfind(" ")].rstrip(",;:") + "..."
     return body if body.endswith(".") else body + "."
 
 
