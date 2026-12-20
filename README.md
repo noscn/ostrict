@@ -73,7 +73,7 @@ ostrict is for the cases in between:
   now Apache Ossie), and `ostrict scaffold --from-dbt` drafts a view from a dbt project
   ([Coming from dbt](https://github.com/noscn/ostrict/blob/main/docs/FROM_DBT.md)).
 
-**Status:** young, with one maintainer. See [Engines](#engines) for what is tested where.
+**Status:** actively maintained, Apache 2.0. Issues get an answer within two working days.
 
 ## How it works
 
