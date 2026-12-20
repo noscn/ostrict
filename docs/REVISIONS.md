@@ -507,3 +507,41 @@ column types shaped these fixes:
     demo's numbers are unchanged.
 60. **README links work on PyPI.** Links to files in the repository are now
     absolute, so they resolve on the PyPI project page as well as on GitHub.
+
+# v0.8.2 — drafting from dbt follows the built models
+
+Found by running `ostrict scaffold --from-dbt` on dbt Labs' public
+`jaffle_shop_duckdb` sample project, end to end, up to an agent query.
+
+61. **The draft's columns are the built model's columns.** The scaffold took
+    its columns from the dbt yml. The sample's yml documents a column the model
+    no longer builds, so the draft offered agents a dimension that failed at
+    query time (`Binder Error`), lint-clean, while the real column was missing.
+    When `catalog.json` is there, a documented column absent from the built
+    model is left out and a built column without docs is added, typed, each with
+    a note; a relationship on a missing column is skipped with a note.
+62. **dbt doc blocks and the newer test syntax are read.** In project-directory
+    mode a `{{ doc("...") }}` description was pasted as literal Jinja; it is now
+    resolved from the project's `{% docs %}` blocks, and other Jinja is dropped.
+    The `arguments:` form of `relationships` and `accepted_values` tests (dbt
+    1.10+) is read in that mode too; the manifest already carried it.
+63. **Descriptions drop markdown tables and cut at a sentence.** A doc block
+    holding a markdown table was flattened into one line and cut mid-row. Table
+    rows and headings are now dropped, and a long description is cut at the end
+    of a sentence, or at a word.
+64. **Staging models come with a pointer to the marts.** Without `--models`, the
+    sample's three staging models were drafted beside its two marts and the draft
+    failed lint with seven errors. The scaffold still includes them, and now says
+    which marts to pass to `--models`.
+65. **A bank transfer amount is not personal data.** The `bank*` pattern flagged
+    `bank_transfer_amount` for a PII check. The pattern now targets bank account
+    numbers (`*bank_acc*`, `bank_no`, `bank_number`, ...).
+66. **A DuckDB file is read next to the config.** A relative `database:` path was
+    opened relative to the directory the server happened to start in, where
+    DuckDB silently created an empty database, so every query failed with "table
+    does not exist". It is now resolved next to `ostrict.yml`, as SQLite's
+    already was, and a missing file is an error unless a `seed:` builds it.
+67. **Coming from dbt.** `docs/FROM_DBT.md` walks through the sample project:
+    build and document it in dbt, draft the view, read the notes, add the one
+    rule only the business can decide (what counts as revenue), and query it
+    through an agent.

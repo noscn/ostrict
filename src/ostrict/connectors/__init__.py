@@ -16,7 +16,8 @@ def from_config(cfg: dict, base_dir: str | Path = ".") -> WarehouseConnector:
 
         seed = cfg.get("seed")
         seed_sql = (Path(base_dir) / seed).read_text(encoding="utf-8") if seed else None
-        return DuckDBConnector(database=cfg.get("database", ":memory:"), seed_sql=seed_sql)
+        return DuckDBConnector(database=_duckdb_path(cfg.get("database"), base_dir, seeded=bool(seed)),
+                               seed_sql=seed_sql)
     if kind == "bigquery":
         from .bigquery import BigQueryConnector
 
@@ -88,6 +89,24 @@ def _password(cfg: dict, kind: str) -> str | None:
     if value is None:
         raise ValueError(f"{kind} connector: environment variable '{name}' is not set")
     return value
+
+
+
+def _duckdb_path(database: str | None, base_dir: str | Path, *, seeded: bool) -> str:
+    """A relative DuckDB file is read next to the config, like SQLite's; a missing one is an error.
+
+    Opening a path that does not exist would silently create an empty database, and every
+    query would then fail with "table does not exist" far from the cause. ``:memory:`` and
+    DuckDB's own URL-style names (``md:...``) are passed through unchanged.
+    """
+    if not database or database == ":memory:" or ":" in database and not Path(database).drive:
+        return database or ":memory:"
+    path = Path(database)
+    if not path.is_absolute():
+        path = Path(base_dir) / path
+    if not seeded and not path.is_file():
+        raise ValueError(f"duckdb database not found: {path} (a relative path is read next to the config file)")
+    return str(path)
 
 
 def _postgres_dsn(cfg: dict) -> str:

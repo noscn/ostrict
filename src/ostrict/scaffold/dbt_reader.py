@@ -10,11 +10,16 @@ Two inputs for ``--from-dbt``:
   (``tests:`` and dbt 1.8's ``data_tests:``), column ``meta`` and model tags,
   and each model's ``.sql`` for ``{{ config(...) }}`` keys — ``schema``,
   ``alias`` and ``partition_by`` (dict ``{'field': ...}`` or plain string).
+  ``{{ doc("name") }}`` descriptions are resolved from the project's
+  ``{% docs name %}`` blocks (``.md`` files under the model and docs paths).
 
 Column types come from (in order): an explicit ``data_type`` in the yml, then
 ``catalog.json`` — auto-discovered next to the manifest or under the project's
 ``target/`` (or passed explicitly) — dbt's standard artifact from
 ``dbt docs generate``, which carries real warehouse types with zero scanning.
+The catalog is also the list of columns the built model really has: a column
+documented in the yml but absent from it is left out of the draft, and a
+column the model has but nobody documented is added, each with a note.
 
 The primary key is the earliest column (in declared order) carrying a
 ``unique`` test; models without one fall back to the name-convention guess,
@@ -40,6 +45,10 @@ from .generator import ColumnDraft, RelDraft, TableDraft, guess_primary_key
 _REF = re.compile(r"ref\(\s*['\"]([\w.]+)['\"]")
 _SCHEMA = re.compile(r"\bschema\s*=\s*['\"](\w+)['\"]")
 _ALIAS = re.compile(r"\balias\s*=\s*['\"](\w+)['\"]")
+_DOCS_BLOCK = re.compile(r"\{%-?\s*docs\s+(\w+)\s*-?%\}(.*?)\{%-?\s*enddocs\s*-?%\}", re.S)
+_DOC_REF = re.compile(r"\{\{\s*doc\(\s*['\"](\w+)['\"]\s*\)\s*\}\}")
+_JINJA = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.S)
+_LAYER_PREFIXES = ("stg_", "int_", "base_")  # dbt's staging / intermediate / base naming convention
 _PARTITION = re.compile(r"partition_by\s*=\s*(?:\{[^}]*?['\"]field['\"]\s*:\s*['\"](\w+)['\"]|['\"](\w+)['\"])")
 
 MAX_UNFILTERED_MODELS = 10  # SV-R2.5's table cap: beyond it, --models is required
@@ -59,7 +68,10 @@ def read_dbt(
     else:
         raise CompilerError(ERR_PARSE, f"{p}: --from-dbt needs a manifest.json or a dbt project directory")
     notes = _apply_catalog(metas, catalog_path, explicit=catalog is not None)
-    return _assemble(metas, models, str(p)), project, notes
+    tables = _assemble(metas, models, str(p))
+    if not models and (hint := layer_hint([t.name for t in tables])):
+        notes.insert(0, hint)
+    return tables, project, notes
 
 
 # ---- project directory --------------------------------------------------------
@@ -70,6 +82,16 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
     proj = (yaml.safe_load(proj_file.read_text(encoding="utf-8")) or {}) if proj_file.is_file() else {}
     project = str(proj.get("name") or root.name)
     model_dirs = [root / d for d in (proj.get("model-paths") or ["models"])]
+    doc_dirs = model_dirs + [root / d for d in (proj.get("docs-paths") or [])]
+    docs: dict[str, str] = {}
+    for d in doc_dirs:
+        if d.is_dir():
+            for md in sorted(d.rglob("*.md")):
+                for block, body in _DOCS_BLOCK.findall(md.read_text(encoding="utf-8")):
+                    docs[block] = body.strip()
+
+    def text(value) -> str:
+        return _render_docs(str(value or ""), docs)
 
     metas: dict[str, dict] = {}
     for d in model_dirs:
@@ -78,7 +100,7 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
         for doc_path in sorted([*d.rglob("*.yml"), *d.rglob("*.yaml")]):
             doc = yaml.safe_load(doc_path.read_text(encoding="utf-8")) or {}
             for m in doc.get("models") or []:
-                meta = _blank(str(m["name"]), str(m.get("description") or ""))
+                meta = _blank(str(m["name"]), text(m.get("description")))
                 meta["tags"] = list((m.get("config") or {}).get("tags") or m.get("tags") or [])
                 for c in m.get("columns") or []:
                     cname = str(c["name"])
@@ -86,7 +108,7 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
                         ColumnDraft(
                             name=cname,
                             data_type=c.get("data_type"),
-                            description=str(c.get("description") or ""),
+                            description=text(c.get("description")),
                             meta=c.get("meta") if isinstance(c.get("meta"), dict) else None,
                         )
                     )
@@ -95,6 +117,7 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
                             meta["uniques"].append(cname)
                         elif isinstance(item, dict) and "relationships" in item:
                             cfg = item["relationships"] or {}
+                            cfg = {**cfg, **(cfg.get("arguments") or {})}  # dbt >= 1.10 nests them
                             to = str(cfg.get("to") or "")
                             ref = _REF.search(to)
                             meta["rels"].append(
@@ -102,7 +125,8 @@ def _from_project(root: Path) -> tuple[list[dict], str]:
                                          parent_column=str(cfg.get("field") or cname))
                             )
                         elif isinstance(item, dict) and "accepted_values" in item:
-                            vals = (item["accepted_values"] or {}).get("values")
+                            av = item["accepted_values"] or {}
+                            vals = av.get("values", (av.get("arguments") or {}).get("values"))
                             if isinstance(vals, list):
                                 meta["colvalues"][cname] = [str(v) for v in vals]
                 metas[meta["name"]] = meta
@@ -198,6 +222,7 @@ def _apply_catalog(metas: list[dict], path: Path, *, explicit: bool) -> list[str
         cols = by_model.get(meta["name"])
         if not cols:
             continue
+        meta["catalog"] = cols
         folded = {k.lower(): v for k, v in cols.items()}
         for c in meta["columns"]:
             if c.data_type:
@@ -212,9 +237,41 @@ def _apply_catalog(metas: list[dict], path: Path, *, explicit: bool) -> list[str
 # ---- shared assembly ----------------------------------------------------------
 
 
+def _render_docs(text: str, docs: dict[str, str]) -> str:
+    """Resolve ``{{ doc("x") }}`` from the project's docs blocks; drop any other Jinja."""
+    text = _DOC_REF.sub(lambda m: docs.get(m.group(1), ""), text)
+    return _JINJA.sub("", text).strip()
+
+
 def _blank(name: str, description: str) -> dict:
     return {"name": name, "description": description, "source": name, "tags": [],
-            "columns": [], "uniques": [], "rels": [], "colvalues": {}, "partition": None}
+            "columns": [], "uniques": [], "rels": [], "colvalues": {}, "partition": None,
+            "catalog": None}
+
+
+def _reconcile(meta: dict) -> list[str]:
+    """Make the draft's columns the built model's columns (catalog.json), with notes."""
+    real = meta["catalog"]
+    if not real:
+        return []
+    folded = {k.lower() for k in real}
+    documented = {c.name.lower() for c in meta["columns"]}
+    ghosts = [c.name for c in meta["columns"] if c.name.lower() not in folded]
+    meta["columns"] = [c for c in meta["columns"] if c.name.lower() in folded]
+    added = [ColumnDraft(name=n, data_type=t or None) for n, t in real.items() if n.lower() not in documented]
+    meta["columns"].extend(added)
+    notes = []
+    if ghosts:
+        notes.append(
+            f"column(s) {', '.join(ghosts)} are documented in dbt but not in the built model "
+            f"(catalog.json); left out — fix or remove them in the dbt yml"
+        )
+    if added:
+        notes.append(
+            f"column(s) {', '.join(c.name for c in added)} are in the built model but have no dbt docs; "
+            f"drafted from catalog.json — add descriptions"
+        )
+    return notes
 
 
 def _select(metas: list[dict], selected: list[str] | None, origin: str) -> list[dict]:
@@ -249,6 +306,18 @@ def _select(metas: list[dict], selected: list[str] | None, origin: str) -> list[
     return [m for m in metas if m["name"] in picked]
 
 
+def layer_hint(names: list[str]) -> str | None:
+    """With no --models, point at the marts when staging/intermediate models came along."""
+    layers = sorted(n for n in names if n.lower().startswith(_LAYER_PREFIXES))
+    marts = sorted(n for n in names if not n.lower().startswith(_LAYER_PREFIXES))
+    if not layers or not marts:
+        return None
+    return (
+        f"{len(layers)} staging/intermediate model(s) were included ({', '.join(layers)}); "
+        f"a view usually covers the marts only: rerun with --models {','.join(marts)}"
+    )
+
+
 def _assemble(metas: list[dict], selected: list[str] | None, origin: str) -> list[TableDraft]:
     if not metas:
         raise CompilerError(ERR_PARSE, f"{origin}: no dbt models found")
@@ -256,22 +325,24 @@ def _assemble(metas: list[dict], selected: list[str] | None, origin: str) -> lis
     chosen = {m["name"] for m in metas}
     tables = []
     for m in metas:
+        notes = _reconcile(m)
         for c in m["columns"]:
             if c.name in m["colvalues"]:
                 c.values = m["colvalues"][c.name]
         order = {c.name: i for i, c in enumerate(m["columns"])}
         uniques = sorted((u for u in set(m["uniques"]) if u in order), key=order.__getitem__)
-        notes = []
         if uniques:
             pk = [uniques[0]]
         else:
             pk, note = guess_primary_key(m["name"], [c.name for c in m["columns"]])
             if note:
                 notes.append(note)
-        rels = [r for r in m["rels"] if r.parent in chosen]
+        rels = [r for r in m["rels"] if r.parent in chosen and r.column in order]
         for r in m["rels"]:
             if r.parent not in chosen:
                 notes.append(f"relationship on '{r.column}' skipped: parent model '{r.parent}' not selected")
+            elif r.column not in order:
+                notes.append(f"relationship on '{r.column}' skipped: the column is not in the built model")
         tables.append(
             TableDraft(name=m["name"], source=m["source"], columns=list(m["columns"]),
                        description=m["description"], primary_key=pk, partition_column=m["partition"],
